@@ -2,12 +2,25 @@ extends GutTest
 
 const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
+const PROGRESS_PATH := "user://test_board_progress.cfg"
+
 var board: BoardView
 
 
 func before_each() -> void:
-	board = load("res://scenes/main.tscn").instantiate()
-	add_child_autofree(board)
+	DirAccess.remove_absolute(PROGRESS_PATH)
+	board = _new_board()
+
+
+func after_all() -> void:
+	DirAccess.remove_absolute(PROGRESS_PATH)
+
+
+func _new_board() -> BoardView:
+	var view: BoardView = load("res://scenes/main.tscn").instantiate()
+	view.progress_path = PROGRESS_PATH
+	add_child_autofree(view)
+	return view
 
 
 func _mouse(point: Vector2, pressed: bool) -> void:
@@ -212,3 +225,25 @@ func test_buttons_are_disabled_until_there_is_something_to_undo() -> void:
 	board._move(_free_move())
 	assert_false(board._undo_button.disabled)
 	assert_false(board._restart_button.disabled)
+
+
+func test_reopened_game_continues_after_won_level() -> void:
+	await _win_level(0)
+	await wait_seconds(0.6)  # zamknięcie w trakcie animacji wygranej
+	assert_eq(board.level_index, 0)
+	assert_eq(_new_board().level_index, 1)
+
+
+func test_arrows_browse_only_unlocked_levels() -> void:
+	assert_true(board._previous_button.disabled)
+	assert_true(board._next_button.disabled)
+	board._browse(1)
+	assert_eq(board.level_index, 0, "poziom 2 jest zablokowany")
+	board._load_level(2)
+	assert_true(board._next_button.disabled)
+	board._previous_button.pressed.emit()
+	assert_eq(board.level_index, 1)
+	assert_false(board._next_button.disabled)
+	assert_false(board._previous_button.disabled)
+	await wait_seconds(1.5)
+	assert_false(board._is_busy())

@@ -36,6 +36,10 @@ var state: GameState
 var blocks: Dictionary = {}
 var pivot := Node3D.new()
 
+## Testy podmieniają ścieżkę, żeby nie nadpisać zapisu gracza.
+var progress_path := Progress.DEFAULT_PATH
+
+var _progress: Progress
 var _min_turns := 0
 var _board := Node3D.new()
 var _camera := Camera3D.new()
@@ -45,6 +49,8 @@ var _status := Label.new()
 var _message := Label.new()
 var _undo_button := Button.new()
 var _restart_button := Button.new()
+var _previous_button := Button.new()
+var _next_button := Button.new()
 var _tween: Tween
 var _queued := Callable()
 ## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
@@ -61,7 +67,8 @@ func _ready() -> void:
 	_build_scene()
 	_build_hud()
 	get_viewport().size_changed.connect(_fit_camera)
-	_load_level(0)
+	_progress = Progress.new(LEVEL_COUNT, progress_path)
+	_load_level(_progress.current)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -187,6 +194,13 @@ func _restart() -> void:
 		_animate()
 
 
+## Przejście do sąsiedniego poziomu, o ile jest odblokowany.
+func _browse(offset: int) -> void:
+	var index := level_index + offset
+	if not _postponed(_browse.bind(offset)) and index >= 0 and index <= _progress.unlocked:
+		_load_level(index, true)
+
+
 func _move(dir: Vector2i) -> void:
 	if not _postponed(_move.bind(dir)) and state.try_move(dir):
 		_animate()
@@ -216,6 +230,8 @@ func _spring_back(blocked: bool) -> void:
 
 ## Kulka podskakuje, a klocki znikają falą, kończąc na celu. Potem wchodzi następny poziom.
 func _celebrate() -> void:
+	_progress.complete(level_index)
+	_update_hud()
 	var ball := _ball_scale()
 	_tween = create_tween().set_trans(Tween.TRANS_SINE)
 	for i in 2:
@@ -253,6 +269,7 @@ func _load_level(index: int, animated := false) -> void:
 		return
 	state = GameState.new(level)
 	_min_turns = Solver.min_turns(level)
+	_progress.enter(index)
 	_build_blocks(level)
 	_fit_camera()
 	pivot.position = Vector3.ONE * (level.grid.size - 1) / 2.0
@@ -434,7 +451,14 @@ func _build_hud() -> void:
 	_status.add_theme_font_size_override("font_size", 20)
 	_message.add_theme_font_size_override("font_size", 24)
 	_message.modulate = GOAL_COLOR
-	for label: Label in [_title, _status, _message]:
+	var header := HBoxContainer.new()
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 12)
+	_setup_button(header, _previous_button, "<", _browse.bind(-1), Vector2(64, 64))
+	_setup_button(header, _next_button, ">", _browse.bind(1), Vector2(64, 64))
+	header.add_child(_title)
+	box.add_child(header)
+	for label: Label in [_status, _message]:
 		box.add_child(label)
 
 	var help := Label.new()
@@ -453,10 +477,10 @@ func _build_hud() -> void:
 	buttons.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
 
 
-func _setup_button(parent: Control, button: Button, text: String, action: Callable) -> void:
+func _setup_button(parent: Control, button: Button, text: String, action: Callable, min_size := Vector2(130, 76)) -> void:
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(130, 76)
+	button.custom_minimum_size = min_size
 	button.add_theme_font_size_override("font_size", 24)
 	button.pressed.connect(action)
 	parent.add_child(button)
@@ -478,9 +502,12 @@ func _update_hud() -> void:
 	_title.text = "%d/%d  %s" % [level_index + 1, LEVEL_COUNT, state.level.name]
 	_status.text = "Obroty: %d (minimum %d)   Kroki: %d" % [state.turns, _min_turns, state.steps]
 	var last := level_index + 1 == LEVEL_COUNT
+	var leaving := state.is_won() and not last
+	_previous_button.disabled = level_index == 0 or leaving
+	_next_button.disabled = level_index >= _progress.unlocked or leaving
 	_undo_button.disabled = state.is_won() or not state.can_undo()
 	# Po ostatnim poziomie nic się samo nie wczytuje, więc można go powtórzyć.
-	_restart_button.disabled = not state.can_undo() or (state.is_won() and not last)
+	_restart_button.disabled = not state.can_undo() or leaving
 	if not state.is_won():
 		_message.text = ""
 	elif not last:

@@ -26,7 +26,8 @@ Uruchomienie: `godot --path .`
 | Zajrzenie na bok | krótsze przeciągnięcie |
 | Cofnij / restart | przyciski |
 
-Po dojściu do celu następny poziom wczytuje się sam.
+Po dojściu do celu następny poziom wczytuje się sam. Gra pamięta postęp, a strzałki `<` `>`
+przy nazwie poziomu przenoszą między odblokowanymi poziomami.
 
 ## Poziomy
 
