@@ -1,28 +1,46 @@
 # Rzut
 
-Prototyp gry logicznej w Godot 4.8. Plansza jest trójwymiarowa, ale widać tylko jej
-rzut na XY, XZ albo YZ. Liczy się to, co widać: wchodząc na pole, postać przejmuje
-jego głębokość. Dojdź do zielonego pola, zmieniając widok jak najmniej razy.
+Prototyp gry logicznej w Godot 4.8. Plansza to sześcian z klocków, ale widać tylko płaski
+rzut jednej z jego sześciu ścian. Dojdź do zielonego pola, obracając sześcian jak najmniej razy.
 
 Uruchomienie: `godot --path .`
 
-Sterowanie: strzałki/WASD ruch, 1/2/3 widok, Z cofnij, R restart, Enter następny poziom.
+## Zasady
 
-Po prawej widać wszystkie trzy rzuty. Kropki to pola, na które dojdziesz bez zmiany
-widoku, więc pokazują, gdzie możesz wyjść w innym rzucie. Czerwona ramka oznacza, że
-postać jest tam zasłonięta i teraz nie da się przełączyć.
+- Liczy się to, co widać: w każdej kolumnie rzutu decyduje klocek najbliższy kamerze.
+  Na niebieskie pole można wejść, a postać przejmuje wtedy jego głębokość. Czerwony
+  klocek i puste miejsce blokują.
+- Sześcian obraca się o 90° na jedną z czterech sąsiednich ścian. Nie można obrócić,
+  jeśli po obrocie coś zasłaniałoby postać.
+- Jaśniejszy klocek leży bliżej kamery.
+- Podglądy wokół planszy pokazują sąsiednie ściany w ułożeniu po obrocie. Małe kropki to
+  pola, na które dojdziesz bez obracania. Czerwona ramka oznacza zablokowany obrót.
 
-Poziomy (raport trudności, a potem wygenerowanie na nowo poziomu 5 z seedem 1234,
-co nadpisuje jego plik):
+## Sterowanie
+
+| | Klawiatura | Mysz lub dotyk |
+|---|---|---|
+| Ruch | strzałki | kliknięcie sąsiedniego pola |
+| Obrót | WASD (z której strony wchodzi ściana) | przeciągnięcie albo kliknięcie podglądu |
+| Cofnij / restart | Z / R | |
+| Następny poziom | Enter | kliknięcie po wygranej |
+
+## Poziomy
+
+Pliki `levels/NN.txt`: nagłówek `name` i `size`, potem `size` warstw poprzedzonych `---`,
+od `z=0` (tył) do przodu. Pierwszy wiersz warstwy to góra. Znaki: `.` pusto, `o` pole,
+`#` ściana, `A` start, `B` cel. Start musi być widoczny od przodu.
+
+Raport trudności, a potem wygenerowanie na nowo poziomu 5 z seedem 1234 (nadpisuje plik):
 
     godot --headless --path . -s res://tools/generate_levels.gd
     godot --headless --path . -s res://tools/generate_levels.gd -- 5 1234
 
 Po zmianie poziomu sprawdź `EXPECTED` w `tests/test_levels.gd`.
 
-Testy:
+## Testy
 
     godot --headless --path . --import
     godot --headless --path . -s res://addons/gut/gut_cmdln.gd -gdir=res://tests -gexit
 
-Zasady i format poziomów: `docs/superpowers/plans/2026-12-29-rzut-prototyp.md`.
+Plan w `docs/superpowers/plans/` opisuje pierwszą wersję z trzema rzutami i jest już historyczny.

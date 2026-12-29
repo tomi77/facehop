@@ -1,6 +1,5 @@
 name: Skrót
 size: 3
-view: XY
 ---
 ...
 ...

@@ -7,4 +7,3 @@ var name := ""
 var grid: Grid
 var start := Grid.NONE
 var goal := Grid.NONE
-var view := Views.XY

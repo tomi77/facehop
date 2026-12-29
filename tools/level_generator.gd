@@ -7,8 +7,8 @@ const MAX_SECONDS := 40.0
 const PAIRS_PER_GRID := 6
 
 
-## Przepis: name, size, switches (dokładnie), steps (co najmniej), decoys [min, max],
-## jump i occlusion (czy reguła musi być istotna), keep (szansa zostawienia zbędnego klocka).
+## Przepis: name, size, turns (dokładnie), steps (co najmniej), decoys [min, max],
+## jump, occlusion i walls (czy reguła musi być istotna), keep (szansa zostawienia zbędnego klocka).
 static func generate(recipe: Dictionary, random_seed: int) -> Level:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = random_seed
@@ -29,14 +29,16 @@ static func generate(recipe: Dictionary, random_seed: int) -> Level:
 
 
 static func accepts(level: Level, recipe: Dictionary) -> bool:
-	if level.start == level.goal or not level.grid.is_visible_in(level.start, level.view):
+	if level.start == level.goal or not level.grid.is_visible_from(level.start, Faces.FRONT):
 		return false
 	var solution := LevelAnalyzer.shortest(level)
-	if solution.is_empty() or solution.switches != recipe.switches or solution.steps < recipe.steps:
+	if solution.is_empty() or solution.turns != recipe.turns or solution.steps < recipe.steps:
 		return false
-	if recipe.jump and not LevelAnalyzer.needs_jump(level, solution.switches):
+	if recipe.jump and not LevelAnalyzer.needs_jump(level, solution.turns):
 		return false
-	if recipe.occlusion and not LevelAnalyzer.needs_occlusion(level, solution.switches):
+	if recipe.occlusion and not LevelAnalyzer.needs_occlusion(level, solution.turns):
+		return false
+	if recipe.walls and not LevelAnalyzer.needs_walls(level, solution.turns):
 		return false
 	var decoys := LevelAnalyzer.decoys(level)
 	return decoys >= recipe.decoys[0] and decoys <= recipe.decoys[1]
@@ -45,7 +47,7 @@ static func accepts(level: Level, recipe: Dictionary) -> bool:
 static func to_text(level: Level) -> String:
 	var size := level.grid.size
 	var lines: Array[String] = [
-		"name: %s" % level.name, "size: %d" % size, "view: %s" % Views.NAMES[level.view]]
+		"name: %s" % level.name, "size: %d" % size]
 	for z in size:
 		lines.append("---")
 		for y in range(size - 1, -1, -1):
@@ -69,7 +71,7 @@ static func _random_level(recipe: Dictionary, rng: RandomNumberGenerator) -> Lev
 	level.name = recipe.name
 	level.grid = Grid.new(recipe.size)
 	var floor_chance := rng.randf_range(0.12, 0.4)
-	var wall_chance := rng.randf_range(0.04, 0.15)
+	var wall_chance := rng.randf_range(0.05, 0.3)
 	for x in recipe.size:
 		for y in recipe.size:
 			for z in recipe.size:

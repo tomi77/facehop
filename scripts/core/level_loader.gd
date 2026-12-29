@@ -1,6 +1,6 @@
 class_name LevelLoader
 extends RefCounted
-## Format poziomu opisuje docs/superpowers/plans/2026-12-29-rzut-prototyp.md.
+## Format poziomu opisuje README.md.
 
 
 static func load_file(path: String) -> Level:
@@ -26,9 +26,6 @@ static func parse(text: String) -> Level:
 
 	var size := int(header.get("size", "0"))
 	level.name = header.get("name", "")
-	level.view = Views.NAMES.find(header.get("view", ""))
-	if level.view == -1:
-		return _fail("nieznany widok")
 	if size < 1 or layers.size() != size:
 		return _fail("liczba warstw różna od size")
 
@@ -47,8 +44,8 @@ static func parse(text: String) -> Level:
 
 	if level.start == Grid.NONE or level.goal == Grid.NONE:
 		return _fail("brak A lub B")
-	if not level.grid.is_visible_in(level.start, level.view):
-		return _fail("start zasłonięty w widoku początkowym")
+	if not level.grid.is_visible_from(level.start, Faces.FRONT):
+		return _fail("start zasłonięty od przodu")
 	return level
 
 

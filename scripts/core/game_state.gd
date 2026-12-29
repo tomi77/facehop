@@ -1,12 +1,12 @@
 class_name GameState
 extends RefCounted
-## Stan rozgrywki. Postać zawsze stoi na komórce widocznej w bieżącym widoku.
+## Stan rozgrywki. Postać zawsze stoi na komórce widocznej z bieżącej ściany.
 
 var level: Level
 var pos: Vector3i
-var view: int
+var orientation: Orientation
 var steps: int
-var switches: int
+var turns: int
 var _history: Array[Array] = []
 
 
@@ -17,9 +17,9 @@ func _init(p_level: Level) -> void:
 
 func restart() -> void:
 	pos = level.start
-	view = level.view
+	orientation = Orientation.new()
 	steps = 0
-	switches = 0
+	turns = 0
 	_history.clear()
 
 
@@ -30,7 +30,7 @@ func is_won() -> bool:
 func try_move(dir: Vector2i) -> bool:
 	if is_won():
 		return false
-	var target := level.grid.step(pos, dir, view)
+	var target := level.grid.step(pos, orientation.delta(dir), orientation.face)
 	if target == Grid.NONE:
 		return false
 	_remember()
@@ -39,12 +39,16 @@ func try_move(dir: Vector2i) -> bool:
 	return true
 
 
-func try_view(new_view: int) -> bool:
-	if is_won() or new_view == view or not level.grid.is_visible_in(pos, new_view):
+## Obraca sześcian tak, że na przód wchodzi ściana leżąca z boku `dir`.
+func try_turn(dir: Vector2i) -> bool:
+	if is_won():
+		return false
+	var next := orientation.turned(dir)
+	if not level.grid.is_visible_from(pos, next.face):
 		return false
 	_remember()
-	view = new_view
-	switches += 1
+	orientation = next
+	turns += 1
 	return true
 
 
@@ -53,11 +57,11 @@ func undo() -> bool:
 		return false
 	var previous: Array = _history.pop_back()
 	pos = previous[0]
-	view = previous[1]
+	orientation = previous[1]
 	steps = previous[2]
-	switches = previous[3]
+	turns = previous[3]
 	return true
 
 
 func _remember() -> void:
-	_history.append([pos, view, steps, switches])
+	_history.append([pos, orientation, steps, turns])

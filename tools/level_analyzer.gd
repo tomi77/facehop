@@ -3,15 +3,15 @@ extends RefCounted
 ## Miary trudności poziomu. Używane przez generator i testy, nie przez grę.
 
 
-## Rozwiązanie o najmniejszej liczbie zmian widoku, a przy remisie kroków.
-## Zwraca { switches, steps, path } albo pusty słownik. Flagi osłabiają reguły,
+## Rozwiązanie o najmniejszej liczbie obrotów, a przy remisie kroków.
+## Zwraca { turns, steps, path } albo pusty słownik. Flagi osłabiają reguły,
 ## żeby sprawdzić, czy dana reguła jest w poziomie istotna.
 static func shortest(level: Level, allow_jump := true, need_visible := true) -> Dictionary:
 	var grid := level.grid
 	var previous := {}
-	# buckets[k] = stany osiągnięte w k krokach przy bieżącej liczbie zmian widoku.
-	var buckets: Array = [[[Vector4i(level.start.x, level.start.y, level.start.z, level.view), null]]]
-	var switches := 0
+	# buckets[k] = stany osiągnięte w k krokach przy bieżącej liczbie obrotów.
+	var buckets: Array = [[[Vector4i(level.start.x, level.start.y, level.start.z, Faces.FRONT), null]]]
+	var turns := 0
 	while not buckets.is_empty():
 		var following: Array = []
 		var steps := 0
@@ -23,31 +23,43 @@ static func shortest(level: Level, allow_jump := true, need_visible := true) -> 
 				previous[key] = entry[1]
 				var pos := Vector3i(key.x, key.y, key.z)
 				if pos == level.goal:
-					return { switches = switches, steps = steps, path = _path(previous, key) }
-				for dir in Solver.DIRECTIONS:
-					var target := grid.step(pos, dir, key.w)
+					return { turns = turns, steps = steps, path = _path(previous, key) }
+				for side: int in Faces.NEIGHBORS[key.w]:
+					if not need_visible or grid.is_visible_from(pos, side):
+						_put(following, steps, Vector4i(pos.x, pos.y, pos.z, side), key, previous)
+					var target := grid.step(pos, Faces.DIRS[side], key.w)
 					if target == Grid.NONE:
 						continue
-					if allow_jump or Views.depth(target, key.w) == Views.depth(pos, key.w):
+					if allow_jump or Faces.depth(target, key.w, grid.size) == Faces.depth(pos, key.w, grid.size):
 						_put(buckets, steps + 1, Vector4i(target.x, target.y, target.z, key.w), key, previous)
-				for view in Views.COUNT:
-					if view != key.w and (not need_visible or grid.is_visible_in(pos, view)):
-						_put(following, steps, Vector4i(pos.x, pos.y, pos.z, view), key, previous)
 			steps += 1
 		buckets = following
-		switches += 1
+		turns += 1
 	return {}
 
 
 ## Czy bez przejmowania głębokości poziom byłby trudniejszy lub niemożliwy.
-static func needs_jump(level: Level, switches: int) -> bool:
+static func needs_jump(level: Level, turns: int) -> bool:
 	var relaxed := shortest(level, false)
-	return relaxed.is_empty() or relaxed.switches > switches
+	return relaxed.is_empty() or relaxed.turns > turns
 
 
-## Czy zakaz przełączania na widok, w którym postać jest zasłonięta, utrudnia poziom.
-static func needs_occlusion(level: Level, switches: int) -> bool:
-	return shortest(level, true, false).switches < switches
+## Czy zakaz obrotu na ścianę, z której postać jest zasłonięta, utrudnia poziom.
+static func needs_occlusion(level: Level, turns: int) -> bool:
+	return shortest(level, true, false).turns < turns
+
+
+## Czy po usunięciu wszystkich ścian (czerwonych klocków) wystarczyłoby mniej obrotów.
+static func needs_walls(level: Level, turns: int) -> bool:
+	var open := Level.new()
+	open.start = level.start
+	open.goal = level.goal
+	open.grid = Grid.new(level.grid.size)
+	for pos: Vector3i in level.grid.occupied():
+		if level.grid.get_cell(pos) == Grid.Cell.FLOOR:
+			open.grid.set_cell(pos, Grid.Cell.FLOOR)
+	var solution := shortest(open)
+	return not solution.is_empty() and solution.turns < turns
 
 
 ## Ruchy najkrótszego rozwiązania, które oddalają od celu (odległość miejska w 3D).
@@ -59,32 +71,32 @@ static func detours(level: Level, path: Array) -> int:
 	return count
 
 
-## Ślepe odnogi: obszary osiągalne w limicie minimalnej liczby zmian widoku,
+## Ślepe odnogi: obszary osiągalne w limicie minimalnej liczby obrotów,
 ## które nie leżą na żadnym optymalnym rozwiązaniu. Obszar = pola połączone
-## chodzeniem w jednym widoku.
+## chodzeniem bez obracania.
 static func decoys(level: Level) -> int:
 	var grid := level.grid
 	var region_of := {}
-	var views: Array[int] = []
+	var faces: Array[int] = []
 	var cells: Array[Dictionary] = []
 	var edges: Array[Dictionary] = []
-	var add_region := func(pos: Vector3i, view: int) -> void:
-		var reachable := grid.reachable(pos, view)
+	var add_region := func(pos: Vector3i, face: int) -> void:
+		var reachable := grid.reachable(pos, face)
 		for cell: Vector3i in reachable:
-			region_of[Vector4i(cell.x, cell.y, cell.z, view)] = cells.size()
-		views.append(view)
+			region_of[Vector4i(cell.x, cell.y, cell.z, face)] = cells.size()
+		faces.append(face)
 		cells.append(reachable)
 		edges.append({})
-	add_region.call(level.start, level.view)
+	add_region.call(level.start, Faces.FRONT)
 	var index := 0
 	while index < cells.size():
 		for pos: Vector3i in cells[index]:
-			for view in Views.COUNT:
-				if view == views[index] or not grid.is_visible_in(pos, view):
+			for side: int in Faces.NEIGHBORS[faces[index]]:
+				if not grid.is_visible_from(pos, side):
 					continue
-				var key := Vector4i(pos.x, pos.y, pos.z, view)
+				var key := Vector4i(pos.x, pos.y, pos.z, side)
 				if not region_of.has(key):
-					add_region.call(pos, view)
+					add_region.call(pos, side)
 				edges[index][region_of[key]] = true
 		index += 1
 

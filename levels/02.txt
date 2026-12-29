@@ -1,6 +1,5 @@
-name: Drugi rzut
+name: Bok
 size: 3
-view: XY
 ---
 ...
 ..B
@@ -8,8 +7,8 @@ view: XY
 ---
 o..
 ..o
-...
+..#
 ---
 .A.
-...
+.o.
 o..

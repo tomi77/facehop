@@ -1,23 +1,23 @@
 extends GutTest
 
-const HIDDEN_GOAL := "name: T\nsize: 2\nview: XY\n---\n..\nAB\n---\n..\n.#\n"
-const JUMP := "name: T\nsize: 2\nview: XY\n---\n..\nA.\n---\n..\n.B\n"
+const HIDDEN_GOAL := "name: T\nsize: 2\n---\n..\nAB\n---\n..\n.#\n"
+const JUMP := "name: T\nsize: 2\n---\n..\nA.\n---\n..\n.B\n"
 const RECIPE := {
-	name = "Test", size = 3, switches = 1, steps = 3, decoys = [0, 5],
-	jump = true, occlusion = false, keep = 0.0,
+	name = "Test", size = 3, turns = 1, steps = 3, decoys = [0, 5],
+	jump = true, occlusion = false, walls = false, keep = 0.0,
 }
 
 
 func test_shortest_agrees_with_solver_on_every_level() -> void:
 	for i in BoardView.LEVEL_COUNT:
 		var level := LevelLoader.load_file("res://levels/%02d.txt" % (i + 1))
-		assert_eq(LevelAnalyzer.shortest(level).switches, Solver.min_switches(level), level.name)
+		assert_eq(LevelAnalyzer.shortest(level).turns, Solver.min_turns(level), level.name)
 
 
 func test_shortest_reports_steps_and_path() -> void:
 	var solution := LevelAnalyzer.shortest(LevelLoader.parse(HIDDEN_GOAL))
-	assert_eq([solution.switches, solution.steps], [1, 1])
-	assert_eq(solution.path[0], Vector4i(0, 0, 0, Views.XY))
+	assert_eq([solution.turns, solution.steps], [1, 1])
+	assert_eq(solution.path[0], Vector4i(0, 0, 0, Faces.FRONT))
 	assert_eq(solution.path.size(), 3)
 
 
