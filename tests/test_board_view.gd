@@ -56,6 +56,17 @@ func test_drag_turns_cube_and_camera_follows() -> void:
 	assert_true(board.pivot.basis.is_equal_approx(expected.basis()))
 
 
+func test_cube_map_keeps_front_face_in_same_place_after_turn() -> void:
+	var side := _free_side()
+	var front := Vector3(Faces.DIRS[board.state.orientation.face])
+	var before := front * board.cube_map.camera.basis
+	board._turn(side)
+	await wait_seconds(BoardView.TURN_TIME + 0.2)
+	var new_front := Vector3(Faces.DIRS[board.state.orientation.face])
+	assert_ne(new_front, front)
+	assert_true((new_front * board.cube_map.camera.basis).is_equal_approx(before))
+
+
 func test_tap_on_preview_turns_to_that_side() -> void:
 	var side := _free_side()
 	var expected := board.state.orientation.turned(side)
@@ -88,3 +99,35 @@ func test_enter_advances_only_after_win() -> void:
 	board.state.pos = board.state.level.goal
 	_press(KEY_ENTER)
 	assert_eq(board.level_index, 1)
+
+
+func _free_move() -> Vector2i:
+	for side in SIDES:
+		if board.state.level.grid.step(board.state.pos, board.state.orientation.delta(side), board.state.orientation.face) != Grid.NONE:
+			return side
+	return Vector2i.ZERO
+
+
+func test_ball_hops_over_blocks_and_lands() -> void:
+	var from := board._player.position
+	board._move(_free_move())
+	var to := board._player_position()
+	var normal := board.pivot.basis.z
+	var top := maxf(from.dot(normal), to.dot(normal))
+	var peak := -INF
+	while board._is_busy():
+		peak = maxf(peak, board._player.position.dot(normal))
+		await wait_process_frames(1)
+	assert_gt(peak, top + 0.2)
+	assert_true(board._player.position.is_equal_approx(to))
+	assert_true(board._player.scale.is_equal_approx(Vector3.ONE))
+
+
+func test_command_during_hop_waits_for_landing() -> void:
+	var start := board.state.pos
+	board._move(_free_move())
+	_press(KEY_Z)
+	assert_ne(board.state.pos, start, "cofnięcie czeka na lądowanie")
+	await wait_seconds(1.2)
+	assert_eq(board.state.pos, start)
+	assert_true(board._player.position.is_equal_approx(board._player_position()))

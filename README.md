@@ -15,6 +15,8 @@ Uruchomienie: `godot --path .`
 - Jaśniejszy klocek leży bliżej kamery.
 - Podglądy wokół planszy pokazują sąsiednie ściany w ułożeniu po obrocie. Małe kropki to
   pola, na które dojdziesz bez obracania. Czerwona ramka oznacza zablokowany obrót.
+- Bryła w prawym dolnym rogu to ta sama plansza widziana pod kątem. Biała ramka oznacza
+  ścianę, na którą patrzysz.
 
 ## Sterowanie
 

@@ -4,7 +4,10 @@ extends Node3D
 
 const LEVEL_COUNT := 12
 const TURN_TIME := 0.6
-const MOVE_TIME := 0.12
+const MOVE_TIME := 0.2
+## Skok w głąb trwa dłużej o tyle na każdą pokonaną warstwę.
+const DEPTH_TIME := 0.05
+const HOP_HEIGHT := 0.6
 const BOARD_PX := 360.0
 const PREVIEW_DISTANCE_PX := 270.0
 const DRAG_PX := 50.0
@@ -27,6 +30,7 @@ var level_index := 0
 var state: GameState
 var blocks: Dictionary = {}
 var pivot := Node3D.new()
+var cube_map := CubeMap.new(pivot)
 
 var _min_turns := 0
 var _board := Node3D.new()
@@ -36,6 +40,7 @@ var _title := Label.new()
 var _status := Label.new()
 var _message := Label.new()
 var _tween: Tween
+var _queued := Callable()
 var _previews: Array[FacePreview] = []
 var _preview_root := Control.new()
 var _press_at := Vector2.INF
@@ -75,20 +80,18 @@ static func turn_for_drag(drag: Vector2) -> Vector2i:
 
 func _on_key(key: InputEventKey) -> void:
 	var code := key.physical_keycode
+	if key.echo and (_is_busy() or not MOVE_KEYS.has(code)):
+		return
 	if MOVE_KEYS.has(code):
 		_move(MOVE_KEYS[code])
-	elif key.echo:
-		return
 	elif TURN_KEYS.has(code):
 		_turn(TURN_KEYS[code])
 	elif code == KEY_ENTER:
 		_next_level()
-	elif code == KEY_Z and not _is_busy():
-		if state.undo():
-			_animate()
-	elif code == KEY_R and not _is_busy():
-		state.restart()
-		_animate()
+	elif code == KEY_Z:
+		_undo()
+	elif code == KEY_R:
+		_restart()
 
 
 func _on_tap(point: Vector2) -> void:
@@ -111,25 +114,56 @@ func _is_busy() -> bool:
 	return _tween != null and _tween.is_running()
 
 
+## Polecenie wydane w trakcie animacji czeka na jej koniec; liczy się ostatnie.
+func _postponed(action: Callable) -> bool:
+	if _is_busy():
+		_queued = action
+		return true
+	return false
+
+
+func _start_tween() -> void:
+	_tween = create_tween()
+	_tween.finished.connect(_run_queued)
+
+
+func _run_queued() -> void:
+	var action := _queued
+	_queued = Callable()
+	if action.is_valid():
+		action.call()
+
+
+func _undo() -> void:
+	if not _postponed(_undo) and state.undo():
+		_animate()
+
+
+func _restart() -> void:
+	if not _postponed(_restart):
+		state.restart()
+		_animate()
+
+
 func _move(dir: Vector2i) -> void:
-	if not _is_busy() and state.try_move(dir):
+	if not _postponed(_move.bind(dir)) and state.try_move(dir):
 		_animate()
 
 
 func _turn(dir: Vector2i) -> void:
-	if _is_busy() or state.is_won():
+	if _postponed(_turn.bind(dir)) or state.is_won():
 		return
 	if state.try_turn(dir):
 		_animate()
 		return
-	_tween = create_tween()
+	_start_tween()
 	for i in 2:
 		_tween.tween_property(_player, "scale", Vector3.ONE * 0.3, 0.07)
 		_tween.tween_property(_player, "scale", Vector3.ONE, 0.07)
 
 
 func _next_level() -> void:
-	if not _is_busy() and state.is_won() and level_index + 1 < LEVEL_COUNT:
+	if not _postponed(_next_level) and state.is_won() and level_index + 1 < LEVEL_COUNT:
 		_load_level(level_index + 1)
 
 
@@ -147,6 +181,7 @@ func _load_level(index: int) -> void:
 	_fit_camera()
 	pivot.position = Vector3.ONE * (level.grid.size - 1) / 2.0
 	pivot.basis = state.orientation.basis()
+	cube_map.set_grid_size(level.grid.size)
 	_player.position = _player_position()
 	for pos: Vector3i in blocks:
 		_material(pos).albedo_color = _color(pos)
@@ -180,9 +215,22 @@ func _build_blocks(level: Level) -> void:
 func _animate() -> void:
 	var target := state.orientation.basis().get_rotation_quaternion()
 	var turning := not pivot.quaternion.is_equal_approx(target)
-	var duration := TURN_TIME if turning else MOVE_TIME
-	_tween = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
-	_tween.tween_property(_player, "position", _player_position(), duration)
+	var from := _player.position
+	var to := _player_position()
+	var old_normal := pivot.basis.z
+	var normal := Vector3(Faces.DIRS[state.orientation.face])
+	var layers := absf((to - from).dot(normal))
+	var duration := TURN_TIME if turning else MOVE_TIME + DEPTH_TIME * layers
+	# Łuk wybrzusza się ku kamerze. Połowa różnicy głębokości podnosi go nad krawędź
+	# wyższego klocka. Przy obrocie kulka omija krawędź, więc leci na zewnątrz obu ścian.
+	var arc := normal * (HOP_HEIGHT + layers / 2.0)
+	if turning and not old_normal.is_equal_approx(-normal):
+		arc = (old_normal + normal) * HOP_HEIGHT
+	_start_tween()
+	_tween.set_parallel().set_trans(Tween.TRANS_SINE)
+	var hop := _tween.tween_method(_hop.bind(from, to, arc), 0.0, 1.0, duration)
+	if not turning:
+		hop.set_trans(Tween.TRANS_LINEAR)
 	if turning:
 		_tween.tween_property(pivot, "quaternion", target, duration)
 		for pos: Vector3i in blocks:
@@ -191,6 +239,13 @@ func _animate() -> void:
 		_preview_root.modulate.a = 0.0
 		_tween.tween_property(_preview_root, "modulate:a", 1.0, duration * 0.3).set_delay(duration * 0.7)
 	_update_hud()
+
+
+## Kulka rośnie w locie, bo w płaskim rzucie samego zbliżenia do kamery nie widać.
+func _hop(t: float, from: Vector3, to: Vector3, arc: Vector3) -> void:
+	var height := 4.0 * t * (1.0 - t)
+	_player.position = from.lerp(to, t) + arc * height
+	_player.scale = Vector3.ONE * (1.0 + 0.4 * height)
 
 
 ## Postać leży na ścianie klocka zwróconej do kamery.
@@ -223,17 +278,21 @@ func _build_scene() -> void:
 	add_child(pivot)
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.position = Vector3(0, 0, 20)
+	_camera.set_cull_mask_value(CubeMap.LAYER, false)
 	pivot.add_child(_camera)
 	# Skośne światło obraca się z kamerą: w rzucie wszystkie ściany są równo jasne,
 	# a w trakcie obrotu cieniowanie zdradza bryłę.
 	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-25, -35, 0)
-	light.light_energy = 1.35  # wyrównuje stratę od skosu
+	light.rotation_degrees = Vector3(-25, 35, 0)  # z prawej, bo miniatura pokazuje prawy bok
 	_camera.add_child(light)
 
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color("14161c")
+	# Skośne światło daje przedniej ścianie ok. 0,74 jasności, resztę dopełnia otoczenie.
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color.WHITE
+	environment.ambient_light_energy = 0.26
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
@@ -265,6 +324,9 @@ func _build_hud() -> void:
 		_preview_root.add_child(preview)
 		var center := Vector2(preview.side.x, -preview.side.y) * PREVIEW_DISTANCE_PX
 		preview.position = center - Vector2.ONE * FacePreview.BOARD_PX / 2.0
+
+	layer.add_child(cube_map)
+	cube_map.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
 
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
