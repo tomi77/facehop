@@ -17,5 +17,15 @@ static func depth(pos: Vector3i, view: int) -> int:
 	return pos.x * t.x + pos.y * t.y + pos.z * t.z
 
 
+## Komórka o głębokości 0 w danej kolumnie i wierszu ekranu (wiersz 0 na dole).
+static func from_screen(col: int, row: int, view: int, size: int) -> Vector3i:
+	var pos := RIGHT[view] * col + UP[view] * row
+	# Oś skierowana ujemnie zaczyna się od przeciwnej krawędzi siatki.
+	for axis in 3:
+		if RIGHT[view][axis] + UP[view][axis] < 0:
+			pos[axis] += size - 1
+	return pos
+
+
 static func basis(view: int) -> Basis:
 	return Basis(Vector3(RIGHT[view]), Vector3(UP[view]), Vector3(TOWARD[view]))

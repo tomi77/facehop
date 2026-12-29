@@ -30,6 +30,7 @@ var _player := MeshInstance3D.new()
 var _status := Label.new()
 var _message := Label.new()
 var _tween: Tween
+var _previews: Array[ProjectionPreview] = []
 
 
 func _ready() -> void:
@@ -133,12 +134,16 @@ func _material(pos: Vector3i) -> StandardMaterial3D:
 
 
 func _color(pos: Vector3i) -> Color:
+	return cell_color(state.level, pos, state.view)
+
+
+static func cell_color(level: Level, pos: Vector3i, view: int) -> Color:
 	var base := FLOOR_COLOR
-	if pos == state.level.goal:
+	if pos == level.goal:
 		base = GOAL_COLOR
-	elif state.level.grid.get_cell(pos) == Grid.Cell.WALL:
+	elif level.grid.get_cell(pos) == Grid.Cell.WALL:
 		base = WALL_COLOR
-	var nearness := float(Views.depth(pos, state.view)) / maxi(state.level.grid.size - 1, 1)
+	var nearness := float(Views.depth(pos, view)) / maxi(level.grid.size - 1, 1)
 	var brightness := lerpf(FAR_BRIGHTNESS, 1.0, nearness)
 	return Color(base.r * brightness, base.g * brightness, base.b * brightness)
 
@@ -192,8 +197,20 @@ func _build_hud() -> void:
 	for label: Label in [_status, help, _message]:
 		box.add_child(label)
 
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 14)
+	for view in Views.COUNT:
+		var preview := ProjectionPreview.new(view)
+		_previews.append(preview)
+		column.add_child(preview)
+	layer.add_child(column)
+	column.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+
 
 func _update_hud() -> void:
+	var reachable := state.level.grid.reachable(state.pos, state.view)
+	for preview in _previews:
+		preview.show_state(state, reachable)
 	_status.text = "%d/%d %s   Widok: %s   Zmiany widoku: %d (minimum %d)   Kroki: %d" % [
 		level_index + 1, LEVEL_COUNT, state.level.name, Views.NAMES[state.view],
 		state.switches, _min_switches, state.steps,

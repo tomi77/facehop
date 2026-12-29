@@ -8,6 +8,10 @@ Uruchomienie: `godot --path .`
 
 Sterowanie: strzałki/WASD ruch, 1/2/3 widok, Z cofnij, R restart, Enter następny poziom.
 
+Po prawej widać wszystkie trzy rzuty. Kropki to pola, na które dojdziesz bez zmiany
+widoku, więc pokazują, gdzie możesz wyjść w innym rzucie. Czerwona ramka oznacza, że
+postać jest tam zasłonięta i teraz nie da się przełączyć.
+
 Testy:
 
     godot --headless --path . --import

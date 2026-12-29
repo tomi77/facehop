@@ -44,6 +44,24 @@ func test_step_is_blocked_by_wall_empty_column_and_edge() -> void:
 	assert_eq(grid.step(Vector3i.ZERO, Vector2i(-1, 0), Views.XY), Grid.NONE, "krawędź")
 
 
+func test_from_screen_matches_steps_on_screen() -> void:
+	for view in Views.COUNT:
+		var corner := Views.from_screen(0, 0, view, 3)
+		assert_eq(Views.depth(corner, view), 0)
+		for col in 3:
+			for row in 3:
+				var pos := Views.from_screen(col, row, view, 3)
+				assert_true(grid.in_bounds(pos))
+				assert_eq(pos, corner + Views.RIGHT[view] * col + Views.UP[view] * row)
+
+
+func test_reachable_follows_depth_jumps_and_stops_at_gaps() -> void:
+	grid.set_cell(Vector3i(0, 0, 0), Grid.Cell.FLOOR)
+	grid.set_cell(Vector3i(1, 0, 2), Grid.Cell.FLOOR)
+	grid.set_cell(Vector3i(2, 2, 0), Grid.Cell.FLOOR)
+	assert_eq(grid.reachable(Vector3i.ZERO, Views.XY).keys(), [Vector3i(0, 0, 0), Vector3i(1, 0, 2)])
+
+
 func test_wall_behind_floor_does_not_block() -> void:
 	grid.set_cell(Vector3i(0, 0, 0), Grid.Cell.FLOOR)
 	grid.set_cell(Vector3i(1, 0, 0), Grid.Cell.WALL)
