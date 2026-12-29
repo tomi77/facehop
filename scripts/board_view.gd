@@ -2,7 +2,7 @@ class_name BoardView
 extends Node3D
 ## Rysuje GameState i zamienia klawisze na ruchy. Nie zawiera reguł gry.
 
-const LEVEL_COUNT := 5
+const LEVEL_COUNT := 12
 const TURN_TIME := 0.6
 const MOVE_TIME := 0.12
 const FLOOR_COLOR := Color("8fb8de")

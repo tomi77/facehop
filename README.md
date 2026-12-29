@@ -12,6 +12,14 @@ Po prawej widać wszystkie trzy rzuty. Kropki to pola, na które dojdziesz bez z
 widoku, więc pokazują, gdzie możesz wyjść w innym rzucie. Czerwona ramka oznacza, że
 postać jest tam zasłonięta i teraz nie da się przełączyć.
 
+Poziomy (raport trudności, a potem wygenerowanie na nowo poziomu 5 z seedem 1234,
+co nadpisuje jego plik):
+
+    godot --headless --path . -s res://tools/generate_levels.gd
+    godot --headless --path . -s res://tools/generate_levels.gd -- 5 1234
+
+Po zmianie poziomu sprawdź `EXPECTED` w `tests/test_levels.gd`.
+
 Testy:
 
     godot --headless --path . --import

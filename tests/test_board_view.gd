@@ -24,11 +24,12 @@ func test_camera_faces_start_view() -> void:
 
 
 func test_view_key_rotates_camera_to_new_view() -> void:
+	board._load_level(10)
 	var target := -1
 	for view in Views.COUNT:
 		if view != board.state.view and board.state.level.grid.is_visible_in(board.state.pos, view):
 			target = view
-	assert_ne(target, -1, "poziom 1 pozwala zmienić widok na starcie")
+	assert_ne(target, -1, "poziom 11 pozwala zmienić widok na starcie")
 	_press([KEY_1, KEY_2, KEY_3][target])
 	assert_eq(board.state.view, target)
 	await wait_seconds(BoardView.TURN_TIME + 0.2)
