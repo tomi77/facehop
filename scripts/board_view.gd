@@ -8,13 +8,20 @@ const MOVE_TIME := 0.2
 ## Skok w głąb trwa dłużej o tyle na każdą pokonaną warstwę.
 const DEPTH_TIME := 0.05
 const HOP_HEIGHT := 0.6
-const BOARD_PX := 360.0
-const PREVIEW_DISTANCE_PX := 270.0
-const DRAG_PX := 50.0
+const BOARD_PX := 450.0
+## Krótszy ruch wskaźnika to kliknięcie, dłuższy przechyla kostkę.
+const DRAG_PX := 12.0
+## Lekki przechył przy skoku w głąb, żeby było widać różnicę głębokości.
+const SWAY_ANGLE := deg_to_rad(18.0)
+const DEEP_HOP_EXTRA_TIME := 0.2
+const SPRING_TIME := 0.25
+const BALL_FAR_SCALE := 0.65
+const BALL_NEAR_SCALE := 1.2
 const BLOCKED_EDGE_PX := 6.0
 const FLOOR_COLOR := Color("8fb8de")
 const WALL_COLOR := Color("8a4b4b")
 const GOAL_COLOR := Color("5fd068")
+const BLOCKED_COLOR := Color("d9534f")
 const PLAYER_COLOR := Color("ffd23f")
 const FAR_BRIGHTNESS := 0.45
 const MOVE_KEYS := {
@@ -31,7 +38,6 @@ var level_index := 0
 var state: GameState
 var blocks: Dictionary = {}
 var pivot := Node3D.new()
-var cube_map := CubeMap.new(pivot)
 
 var _min_turns := 0
 var _board := Node3D.new()
@@ -42,12 +48,14 @@ var _status := Label.new()
 var _message := Label.new()
 var _tween: Tween
 var _queued := Callable()
-var _previews: Array[FacePreview] = []
-var _preview_root := Control.new()
 ## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
 var _blocked_edges := {}
 var _edge_root := Control.new()
 var _press_at := Vector2.INF
+var _can_tap := false
+var _dragging := false
+## Ściana, na której leży narysowana kulka (kierunek od klocka).
+var _ball_normal := Vector3.BACK
 
 
 func _ready() -> void:
@@ -60,34 +68,81 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if state == null:
 		return
-	if event is InputEventKey and event.physical_keycode == KEY_SPACE:
-		_preview_root.visible = event.pressed
-	elif event is InputEventKey and event.pressed:
-		_on_key(event)
+	if event is InputEventKey and event.pressed:
+		if not _dragging:
+			_on_key(event)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_press_at = event.position
+			_can_tap = true
 		elif _press_at != Vector2.INF:
-			_press_at = Vector2.INF
-			_on_tap(event.position)
+			_on_release(event.position)
 	elif event is InputEventMouseMotion and _press_at != Vector2.INF:
-		var drag: Vector2 = event.position - _press_at
-		if drag.length() >= DRAG_PX:
-			_press_at = Vector2.INF
-			_turn(turn_for_drag(drag))
+		_on_drag(event.position)
 
 
-## Puszczenie spacji poza oknem do gry nie dociera.
+## Puszczenie przycisku poza oknem może do gry nie dotrzeć.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		_preview_root.visible = false
+		_press_at = Vector2.INF
+		if _dragging:
+			_dragging = false
+			_spring_back(false)
 
 
+func _on_drag(point: Vector2) -> void:
+	if not _dragging:
+		if point.distance_to(_press_at) < DRAG_PX:
+			return
+		_can_tap = false
+		if _is_busy():
+			_press_at = point  # przechylanie zacznie się po animacji, bez przeskoku
+			return
+		_dragging = true
+		_edge_root.modulate.a = 0.0
+	var drag := point - _press_at
+	pivot.basis = state.orientation.basis() * _tilt(_camera_shift(drag), drag_angle(drag))
+
+
+func _on_release(point: Vector2) -> void:
+	var drag := point - _press_at
+	_press_at = Vector2.INF
+	if not _dragging:
+		if _can_tap:
+			_on_tap(point)
+		return
+	_dragging = false
+	var dir := turn_for_drag(drag)
+	if dir == Vector2i.ZERO or state.is_won():
+		_spring_back(false)
+	else:
+		_turn(dir)
+
+
+## Przeciągnięcie przez całą planszę to 90°, więcej się nie da.
+static func drag_angle(drag: Vector2) -> float:
+	return minf(drag.length() / BOARD_PX, 1.0) * PI / 2.0
+
+
+## Ściana, która po puszczeniu jest najbliżej kamery; ZERO oznacza obecną.
 ## Przeciągnięcie w lewo odsłania prawą ścianę, w górę ekranu: dolną.
 static func turn_for_drag(drag: Vector2) -> Vector2i:
-	if absf(drag.x) >= absf(drag.y):
-		return Vector2i(-int(signf(drag.x)), 0)
-	return Vector2i(0, int(signf(drag.y)))
+	var shift := _camera_shift(drag)
+	var angle := drag_angle(drag)
+	if maxf(absf(shift.x), absf(shift.y)) * sin(angle) <= cos(angle):
+		return Vector2i.ZERO
+	if absf(shift.x) >= absf(shift.y):
+		return Vector2i(int(signf(shift.x)), 0)
+	return Vector2i(0, int(signf(shift.y)))
+
+
+## Kierunek ruchu kamery wokół kostki (y w górę): przeciwny do ruchu wskaźnika.
+static func _camera_shift(drag: Vector2) -> Vector2:
+	return Vector2(-drag.x, drag.y).normalized()
+
+
+static func _tilt(shift: Vector2, angle: float) -> Basis:
+	return Basis(Vector3(-shift.y, shift.x, 0), angle)
 
 
 func _on_key(key: InputEventKey) -> void:
@@ -110,10 +165,6 @@ func _on_tap(point: Vector2) -> void:
 	if state.is_won():
 		_next_level()
 		return
-	for preview in _previews:
-		if _preview_root.visible and preview.get_global_rect().has_point(point):
-			_turn(preview.side)
-			return
 	var size := state.level.grid.size
 	var offset := point - get_viewport().get_visible_rect().get_center()
 	var cell := Vector2i((Vector2(offset.x, -offset.y) / BOARD_PX * size + Vector2.ONE * size / 2.0).floor())
@@ -167,11 +218,21 @@ func _turn(dir: Vector2i) -> void:
 		return
 	if state.try_turn(dir):
 		_animate()
-		return
+	else:
+		_spring_back(true)
+
+
+## Kostka wraca na miejsce. `blocked`: obrót był niedozwolony, więc kulka miga.
+func _spring_back(blocked: bool) -> void:
 	_start_tween()
-	for i in 2:
-		_tween.tween_property(_player, "scale", Vector3.ONE * 0.3, 0.07)
-		_tween.tween_property(_player, "scale", Vector3.ONE, 0.07)
+	if not pivot.basis.is_equal_approx(state.orientation.basis()):
+		_tween.tween_property(pivot, "quaternion", _target_rotation(), SPRING_TIME).set_trans(Tween.TRANS_SINE)
+	_tween.tween_property(_edge_root, "modulate:a", 1.0, 0.05)
+	if blocked:
+		var normal_scale := _ball_scale()
+		for i in 2:
+			_tween.tween_property(_player, "scale", normal_scale * 0.3, 0.07)
+			_tween.tween_property(_player, "scale", normal_scale, 0.07)
 
 
 func _next_level() -> void:
@@ -193,14 +254,15 @@ func _load_level(index: int) -> void:
 	_fit_camera()
 	pivot.position = Vector3.ONE * (level.grid.size - 1) / 2.0
 	pivot.basis = state.orientation.basis()
-	cube_map.set_grid_size(level.grid.size)
 	_player.position = _player_position()
+	_player.scale = _ball_scale()
+	_ball_normal = _front()
 	for pos: Vector3i in blocks:
 		_material(pos).albedo_color = _color(pos)
 	_update_hud()
 
 
-## Plansza ma zawsze BOARD_PX pikseli, żeby podglądy i kliknięcia do niej pasowały.
+## Plansza ma zawsze BOARD_PX pikseli, żeby krawędzie i kliknięcia do niej pasowały.
 func _fit_camera() -> void:
 	if state != null:
 		_camera.size = state.level.grid.size * get_viewport().get_visible_rect().size.y / BOARD_PX
@@ -225,46 +287,69 @@ func _build_blocks(level: Level) -> void:
 
 
 func _animate() -> void:
-	var target := state.orientation.basis().get_rotation_quaternion()
-	var turning := not pivot.quaternion.is_equal_approx(target)
 	var from := _player.position
 	var to := _player_position()
-	var old_normal := pivot.basis.z
-	var normal := Vector3(Faces.DIRS[state.orientation.face])
+	var old_normal := _ball_normal
+	var normal := _front()
+	_ball_normal = normal
 	var layers := absf((to - from).dot(normal))
-	var duration := TURN_TIME if turning else MOVE_TIME + DEPTH_TIME * layers
+	var turning := not pivot.basis.is_equal_approx(state.orientation.basis())
+	var deep := not turning and layers > 0.5
+	var duration := MOVE_TIME + DEPTH_TIME * layers + (DEEP_HOP_EXTRA_TIME if deep else 0.0)
 	# Łuk wybrzusza się ku kamerze. Połowa różnicy głębokości podnosi go nad krawędź
 	# wyższego klocka. Przy obrocie kulka omija krawędź, więc leci na zewnątrz obu ścian.
 	var arc := normal * (HOP_HEIGHT + layers / 2.0)
-	if turning and not old_normal.is_equal_approx(-normal):
-		arc = (old_normal + normal) * HOP_HEIGHT
+	if turning:
+		# Po przeciągnięciu zostaje tylko reszta kąta.
+		var left := pivot.quaternion.angle_to(_target_rotation()) / (PI / 2.0)
+		duration = TURN_TIME * clampf(left, 0.4, 1.0)
+		if not old_normal.is_equal_approx(-normal):
+			arc = (old_normal + normal) * HOP_HEIGHT
 	_start_tween()
 	_tween.set_parallel().set_trans(Tween.TRANS_SINE)
-	var hop := _tween.tween_method(_hop.bind(from, to, arc), 0.0, 1.0, duration)
+	var hop := _tween.tween_method(_hop.bind(from, to, arc, _player.scale, _ball_scale()), 0.0, 1.0, duration)
 	if not turning:
 		hop.set_trans(Tween.TRANS_LINEAR)
 	if turning:
-		_tween.tween_property(pivot, "quaternion", target, duration)
+		_tween.tween_property(pivot, "quaternion", _target_rotation(), duration)
 		for pos: Vector3i in blocks:
 			_tween.tween_property(_material(pos), "albedo_color", _color(pos), duration)
-		# Obracana bryła nachodzi na podglądy i krawędzie, więc wracają dopiero pod koniec.
-		_preview_root.modulate.a = 0.0
+	elif deep:
+		_tween.tween_method(_sway.bind(state.orientation.basis()), 0.0, 1.0, duration).set_trans(Tween.TRANS_LINEAR)
+	if turning or deep:
+		# Przechylona bryła nachodzi na krawędzie, więc wracają dopiero pod koniec.
 		_edge_root.modulate.a = 0.0
-		for root: Control in [_preview_root, _edge_root]:
-			_tween.tween_property(root, "modulate:a", 1.0, duration * 0.3).set_delay(duration * 0.7)
+		_tween.tween_property(_edge_root, "modulate:a", 1.0, duration * 0.3).set_delay(duration * 0.7)
 	_update_hud()
 
 
 ## Kulka rośnie w locie, bo w płaskim rzucie samego zbliżenia do kamery nie widać.
-func _hop(t: float, from: Vector3, to: Vector3, arc: Vector3) -> void:
+func _hop(t: float, from: Vector3, to: Vector3, arc: Vector3, from_scale: Vector3, to_scale: Vector3) -> void:
 	var height := 4.0 * t * (1.0 - t)
 	_player.position = from.lerp(to, t) + arc * height
-	_player.scale = Vector3.ONE * (1.0 + 0.4 * height)
+	_player.scale = from_scale.lerp(to_scale, t) * (1.0 + 0.4 * height)
+
+
+func _sway(t: float, base: Basis) -> void:
+	pivot.basis = base * _tilt(Vector2.ONE.normalized(), SWAY_ANGLE * sin(PI * t))
+
+
+func _target_rotation() -> Quaternion:
+	return state.orientation.basis().get_rotation_quaternion()
+
+
+func _front() -> Vector3:
+	return Vector3(Faces.DIRS[state.orientation.face])
+
+
+## Im bliżej kamery, tym większa kulka.
+func _ball_scale() -> Vector3:
+	return Vector3.ONE * lerpf(BALL_FAR_SCALE, BALL_NEAR_SCALE, _nearness(state.pos))
 
 
 ## Postać leży na ścianie klocka zwróconej do kamery.
 func _player_position() -> Vector3:
-	return Vector3(state.pos) + Vector3(Faces.DIRS[state.orientation.face]) * 0.6
+	return Vector3(state.pos) + _front() * 0.6
 
 
 func _material(pos: Vector3i) -> StandardMaterial3D:
@@ -272,19 +357,19 @@ func _material(pos: Vector3i) -> StandardMaterial3D:
 
 
 func _color(pos: Vector3i) -> Color:
-	return cell_color(state.level, pos, state.orientation.face)
-
-
-static func cell_color(level: Level, pos: Vector3i, face: int) -> Color:
 	var base := FLOOR_COLOR
-	if pos == level.goal:
+	if pos == state.level.goal:
 		base = GOAL_COLOR
-	elif level.grid.get_cell(pos) == Grid.Cell.WALL:
+	elif state.level.grid.get_cell(pos) == Grid.Cell.WALL:
 		base = WALL_COLOR
-	var size := level.grid.size
-	var nearness := float(Faces.depth(pos, face, size)) / maxi(size - 1, 1)
-	var brightness := lerpf(FAR_BRIGHTNESS, 1.0, nearness)
+	var brightness := lerpf(FAR_BRIGHTNESS, 1.0, _nearness(pos))
 	return Color(base.r * brightness, base.g * brightness, base.b * brightness)
+
+
+## 0 = najdalsza warstwa, 1 = najbliższa kamerze.
+func _nearness(pos: Vector3i) -> float:
+	var size := state.level.grid.size
+	return float(Faces.depth(pos, state.orientation.face, size)) / maxi(size - 1, 1)
 
 
 func _build_scene() -> void:
@@ -292,12 +377,11 @@ func _build_scene() -> void:
 	add_child(pivot)
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.position = Vector3(0, 0, 20)
-	_camera.set_cull_mask_value(CubeMap.LAYER, false)
 	pivot.add_child(_camera)
 	# Skośne światło obraca się z kamerą: w rzucie wszystkie ściany są równo jasne,
 	# a w trakcie obrotu cieniowanie zdradza bryłę.
 	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-25, 35, 0)  # z prawej, bo miniatura pokazuje prawy bok
+	light.rotation_degrees = Vector3(-25, 35, 0)
 	_camera.add_child(light)
 
 	var environment := Environment.new()
@@ -317,9 +401,6 @@ func _build_scene() -> void:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = PLAYER_COLOR
-	# Przezroczystość przesuwa rysowanie za klocki, więc no_depth_test działa.
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.no_depth_test = true
 	_player.mesh = sphere
 	_player.material_override = material
 	_board.add_child(_player)
@@ -329,22 +410,11 @@ func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
-	for root: Control in [_edge_root, _preview_root]:
-		root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		layer.add_child(root)
-		root.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_preview_root.visible = false
-	for key: Key in TURN_KEYS:
-		var preview := FacePreview.new(TURN_KEYS[key], OS.get_keycode_string(key))
-		_previews.append(preview)
-		_preview_root.add_child(preview)
-		var center := Vector2(preview.side.x, -preview.side.y) * PREVIEW_DISTANCE_PX
-		preview.position = center - Vector2.ONE * FacePreview.BOARD_PX / 2.0
-		_add_blocked_edge(preview.side)
-
-	layer.add_child(cube_map)
-	# Bez marginesu, bo tło miniatury zasłoniłoby prawy podgląd.
-	cube_map.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE)
+	_edge_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_edge_root)
+	_edge_root.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	for side: Vector2i in TURN_KEYS.values():
+		_add_blocked_edge(side)
 
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -358,7 +428,7 @@ func _build_hud() -> void:
 		box.add_child(label)
 
 	var help := Label.new()
-	help.text = "Ruch: strzałki lub kliknięcie sąsiedniego pola\nObrót: WASD, przeciągnięcie\nSpacja (przytrzymaj): podgląd sąsiednich ścian\nZ: cofnij   R: restart"
+	help.text = "Ruch: strzałki lub kliknięcie sąsiedniego pola\nObrót: przeciągnij kostkę lub WASD\nPodgląd: przechyl kostkę mniej niż do połowy i puść\nZ: cofnij   R: restart"
 	help.modulate = Color(1, 1, 1, 0.6)
 	help.add_theme_font_size_override("font_size", 15)
 	layer.add_child(help)
@@ -367,7 +437,7 @@ func _build_hud() -> void:
 
 func _add_blocked_edge(side: Vector2i) -> void:
 	var edge := ColorRect.new()
-	edge.color = FacePreview.BLOCKED_COLOR
+	edge.color = BLOCKED_COLOR
 	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	edge.size = Vector2(BLOCKED_EDGE_PX, BOARD_PX) if side.x != 0 else Vector2(BOARD_PX, BLOCKED_EDGE_PX)
 	edge.position = Vector2(side.x, -side.y) * (BOARD_PX / 2.0 + BLOCKED_EDGE_PX) - edge.size / 2.0
@@ -376,9 +446,8 @@ func _add_blocked_edge(side: Vector2i) -> void:
 
 
 func _update_hud() -> void:
-	for preview in _previews:
-		preview.show_state(state)
-		_blocked_edges[preview.side].visible = not state.is_won() and not state.can_turn(preview.side)
+	for side: Vector2i in _blocked_edges:
+		_blocked_edges[side].visible = not state.is_won() and not state.can_turn(side)
 	_title.text = "%d/%d  %s" % [level_index + 1, LEVEL_COUNT, state.level.name]
 	_status.text = "Obroty: %d (minimum %d)   Kroki: %d" % [state.turns, _min_turns, state.steps]
 	if not state.is_won():

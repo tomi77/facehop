@@ -40,46 +40,6 @@ func test_builds_one_block_per_occupied_cell() -> void:
 	assert_eq(board.blocks.size(), board.state.level.grid.occupied().size())
 
 
-func test_drag_turns_cube_and_camera_follows() -> void:
-	var side := _free_side()
-	assert_ne(side, Vector2i.ZERO)
-	var expected := board.state.orientation.turned(side)
-	_mouse(_center(), true)
-	var motion := InputEventMouseMotion.new()
-	motion.position = _center() + Vector2(-side.x, side.y) * 80.0
-	board._unhandled_input(motion)
-	_mouse(motion.position, false)
-	assert_eq(board.state.orientation.face, expected.face)
-	assert_eq(board.state.turns, 1)
-	assert_eq(board.state.steps, 0, "puszczenie po przeciągnięciu to nie kliknięcie")
-	await wait_seconds(BoardView.TURN_TIME + 0.2)
-	assert_true(board.pivot.basis.is_equal_approx(expected.basis()))
-
-
-func test_cube_map_keeps_front_face_in_same_place_after_turn() -> void:
-	var side := _free_side()
-	var front := Vector3(Faces.DIRS[board.state.orientation.face])
-	var before := front * board.cube_map.camera.basis
-	board._turn(side)
-	await wait_seconds(BoardView.TURN_TIME + 0.2)
-	var new_front := Vector3(Faces.DIRS[board.state.orientation.face])
-	assert_ne(new_front, front)
-	assert_true((new_front * board.cube_map.camera.basis).is_equal_approx(before))
-
-
-func test_tap_on_preview_turns_to_that_side() -> void:
-	var side := _free_side()
-	var expected := board.state.orientation.turned(side)
-	var point := _center() + Vector2(side.x, -side.y) * BoardView.PREVIEW_DISTANCE_PX
-	_mouse(point, true)
-	_mouse(point, false)
-	assert_eq(board.state.turns, 0, "ukryty podgląd nie reaguje na kliknięcie")
-	_press(KEY_SPACE)
-	_mouse(point, true)
-	_mouse(point, false)
-	assert_eq(board.state.orientation.face, expected.face)
-
-
 func test_tap_on_adjacent_field_moves_player() -> void:
 	var size := board.state.level.grid.size
 	var orientation := board.state.orientation
@@ -116,15 +76,16 @@ func test_ball_hops_over_blocks_and_lands() -> void:
 	var from := board._player.position
 	board._move(_free_move())
 	var to := board._player_position()
-	var normal := board.pivot.basis.z
+	var normal := board._front()
 	var top := maxf(from.dot(normal), to.dot(normal))
 	var peak := -INF
 	while board._is_busy():
 		peak = maxf(peak, board._player.position.dot(normal))
 		await wait_process_frames(1)
 	assert_gt(peak, top + 0.2)
+	assert_true(board.pivot.basis.is_equal_approx(board.state.orientation.basis()), "przechył wraca")
 	assert_true(board._player.position.is_equal_approx(to))
-	assert_true(board._player.scale.is_equal_approx(Vector3.ONE))
+	assert_true(board._player.scale.is_equal_approx(board._ball_scale()))
 
 
 func test_command_during_hop_waits_for_landing() -> void:
@@ -135,16 +96,6 @@ func test_command_during_hop_waits_for_landing() -> void:
 	await wait_seconds(1.2)
 	assert_eq(board.state.pos, start)
 	assert_true(board._player.position.is_equal_approx(board._player_position()))
-
-
-func test_previews_show_only_while_space_is_held() -> void:
-	assert_false(board._preview_root.visible)
-	_press(KEY_SPACE)
-	assert_true(board._preview_root.visible)
-	var release := InputEventKey.new()
-	release.physical_keycode = KEY_SPACE
-	board._unhandled_input(release)
-	assert_false(board._preview_root.visible)
 
 
 func test_red_edges_mark_exactly_blocked_turns() -> void:
@@ -159,7 +110,69 @@ func test_red_edges_mark_exactly_blocked_turns() -> void:
 	assert_gt(blocked, 0)
 
 
-func test_cube_map_does_not_cover_previews() -> void:
-	await wait_process_frames(2)
-	for preview in board._previews:
-		assert_false(board.cube_map.get_global_rect().intersects(preview.get_global_rect()))
+func _drag(offset: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = _center() + offset
+	board._unhandled_input(motion)
+
+
+func _drag_toward(side: Vector2i, part: float) -> Vector2:
+	return Vector2(-side.x, side.y) * BoardView.BOARD_PX * part
+
+
+func test_long_drag_turns_only_after_release() -> void:
+	var side := _free_side()
+	assert_ne(side, Vector2i.ZERO)
+	var expected := board.state.orientation.turned(side)
+	var offset := _drag_toward(side, 0.7)
+	_mouse(_center(), true)
+	_drag(offset)
+	assert_eq(board.state.turns, 0, "samo przechylenie nie liczy się jako obrót")
+	assert_gt(board.pivot.basis.z.dot(expected.basis().z), 0.7, "kostka przechyla się we właściwą stronę")
+	_mouse(_center() + offset, false)
+	assert_eq(board.state.turns, 1)
+	assert_eq(board.state.steps, 0, "puszczenie po przeciągnięciu to nie kliknięcie")
+	assert_eq(board.state.orientation.face, expected.face)
+	await wait_seconds(BoardView.TURN_TIME + 0.2)
+	assert_true(board.pivot.basis.is_equal_approx(expected.basis()))
+	assert_true(board._player.position.is_equal_approx(board._player_position()))
+
+
+func test_short_drag_is_free_peek() -> void:
+	var before := board.pivot.basis
+	var offset := _drag_toward(_free_side(), 0.4)
+	_mouse(_center(), true)
+	_drag(offset)
+	assert_false(board.pivot.basis.is_equal_approx(before))
+	_mouse(_center() + offset, false)
+	await wait_seconds(BoardView.SPRING_TIME + 0.2)
+	assert_eq(board.state.turns, 0)
+	assert_eq(board.state.steps, 0)
+	assert_true(board.pivot.basis.is_equal_approx(before))
+	assert_almost_eq(board._edge_root.modulate.a, 1.0, 0.001)
+
+
+func test_drag_to_blocked_side_springs_back() -> void:
+	for index in BoardView.LEVEL_COUNT:
+		board._load_level(index)
+		for side in SIDES:
+			if board.state.can_turn(side):
+				continue
+			var before := board.pivot.basis
+			var offset := _drag_toward(side, 0.9)
+			_mouse(_center(), true)
+			_drag(offset)
+			_mouse(_center() + offset, false)
+			await wait_seconds(BoardView.SPRING_TIME + 0.6)
+			assert_eq(board.state.turns, 0)
+			assert_true(board.pivot.basis.is_equal_approx(before))
+			assert_true(board._player.scale.is_equal_approx(board._ball_scale()))
+			return
+	fail_test("w poziomach powinien być zablokowany obrót")
+
+
+func test_ball_is_bigger_closer_to_camera() -> void:
+	board.state.pos = Vector3i(0, 0, 0)
+	var far := board._ball_scale().x
+	board.state.pos = Vector3i(0, 0, board.state.level.grid.size - 1)
+	assert_gt(board._ball_scale().x, far)
