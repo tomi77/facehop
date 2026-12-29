@@ -54,6 +54,10 @@ func try_turn(dir: Vector2i) -> bool:
 	return true
 
 
+func can_undo() -> bool:
+	return not _history.is_empty()
+
+
 func undo() -> bool:
 	if _history.is_empty():
 		return false

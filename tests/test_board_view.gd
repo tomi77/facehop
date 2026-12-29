@@ -10,13 +10,6 @@ func before_each() -> void:
 	add_child_autofree(board)
 
 
-func _press(keycode: Key) -> void:
-	var event := InputEventKey.new()
-	event.physical_keycode = keycode
-	event.pressed = true
-	board._unhandled_input(event)
-
-
 func _mouse(point: Vector2, pressed: bool) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
@@ -57,14 +50,6 @@ func test_tap_on_adjacent_field_moves_player() -> void:
 	fail_test("poziom 1 powinien pozwalać na ruch")
 
 
-func test_enter_advances_only_after_win() -> void:
-	_press(KEY_ENTER)
-	assert_eq(board.level_index, 0)
-	board.state.pos = board.state.level.goal
-	_press(KEY_ENTER)
-	assert_eq(board.level_index, 1)
-
-
 func _free_move() -> Vector2i:
 	for side in SIDES:
 		if board.state.level.grid.step(board.state.pos, board.state.orientation.delta(side), board.state.orientation.face) != Grid.NONE:
@@ -91,7 +76,7 @@ func test_ball_hops_over_blocks_and_lands() -> void:
 func test_command_during_hop_waits_for_landing() -> void:
 	var start := board.state.pos
 	board._move(_free_move())
-	_press(KEY_Z)
+	board._undo_button.pressed.emit()
 	assert_ne(board.state.pos, start, "cofnięcie czeka na lądowanie")
 	await wait_seconds(1.2)
 	assert_eq(board.state.pos, start)
@@ -176,3 +161,54 @@ func test_ball_is_bigger_closer_to_camera() -> void:
 	var far := board._ball_scale().x
 	board.state.pos = Vector3i(0, 0, board.state.level.grid.size - 1)
 	assert_gt(board._ball_scale().x, far)
+
+
+func _win_level(index: int) -> void:
+	board._load_level(index)
+	var keys: Array = LevelAnalyzer.shortest(board.state.level).path
+	for i in range(1, keys.size()):
+		for side in SIDES:
+			var next: Vector4i = keys[i]
+			var orientation := board.state.orientation
+			if next.w != orientation.face:
+				if orientation.turned(side).face == next.w:
+					board._turn(side)
+					break
+			elif board.state.level.grid.step(board.state.pos, orientation.delta(side), orientation.face) == Vector3i(next.x, next.y, next.z):
+				board._move(side)
+				break
+		if i + 1 < keys.size():
+			while board._is_busy():
+				await wait_process_frames(1)
+	assert_true(board.state.is_won())
+
+
+func test_win_loads_next_level_by_itself() -> void:
+	await _win_level(0)
+	board._undo()  # polecenie po wygranej nie może przejść do następnego poziomu
+	await wait_seconds(4.0)
+	assert_eq(board.level_index, 1)
+	assert_false(board._is_busy())
+	assert_eq(board.state.pos, board.state.level.start)
+	assert_true(board.pivot.basis.is_equal_approx(board.state.orientation.basis()))
+	assert_true(board._player.scale.is_equal_approx(board._ball_scale()))
+	for block: MeshInstance3D in board.blocks.values():
+		assert_true(block.scale.is_equal_approx(Vector3.ONE))
+
+
+func test_last_level_stays_and_can_be_restarted() -> void:
+	await _win_level(BoardView.LEVEL_COUNT - 1)
+	await wait_seconds(2.0)
+	assert_eq(board.level_index, BoardView.LEVEL_COUNT - 1)
+	assert_false(board._restart_button.disabled)
+	board._restart_button.pressed.emit()
+	await wait_seconds(BoardView.TURN_TIME + 0.4)
+	assert_false(board.state.is_won())
+
+
+func test_buttons_are_disabled_until_there_is_something_to_undo() -> void:
+	assert_true(board._undo_button.disabled)
+	assert_true(board._restart_button.disabled)
+	board._move(_free_move())
+	assert_false(board._undo_button.disabled)
+	assert_false(board._restart_button.disabled)

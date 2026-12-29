@@ -1,3 +1,5 @@
 .godot/
 .superpowers/
 addons/gut/**/*.uid
+build/
+export_credentials.cfg

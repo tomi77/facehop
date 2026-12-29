@@ -1,6 +1,6 @@
 class_name BoardView
 extends Node3D
-## Rysuje GameState i zamienia klawisze, mysz i dotyk na ruchy. Nie zawiera reguł gry.
+## Rysuje GameState i zamienia dotyk i mysz na ruchy. Nie zawiera reguł gry.
 
 const LEVEL_COUNT := 12
 const TURN_TIME := 0.6
@@ -24,15 +24,12 @@ const GOAL_COLOR := Color("5fd068")
 const BLOCKED_COLOR := Color("d9534f")
 const PLAYER_COLOR := Color("ffd23f")
 const FAR_BRIGHTNESS := 0.45
-const MOVE_KEYS := {
-	KEY_RIGHT: Vector2i(1, 0), KEY_LEFT: Vector2i(-1, 0),
-	KEY_UP: Vector2i(0, 1), KEY_DOWN: Vector2i(0, -1),
-}
-## Kierunek = z której strony wchodzi nowa ściana.
-const TURN_KEYS := {
-	KEY_D: Vector2i(1, 0), KEY_A: Vector2i(-1, 0),
-	KEY_W: Vector2i(0, 1), KEY_S: Vector2i(0, -1),
-}
+const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+const CHEER_TIME := 0.6
+## Czas, w którym klocki znikają po wygranej, a potem pojawiają się w nowym poziomie.
+const WAVE_TIME := 0.7
+const WAVE_TILT := deg_to_rad(40.0)
+const HIDDEN_SCALE := Vector3.ONE * 0.001
 
 var level_index := 0
 var state: GameState
@@ -46,6 +43,8 @@ var _player := MeshInstance3D.new()
 var _title := Label.new()
 var _status := Label.new()
 var _message := Label.new()
+var _undo_button := Button.new()
+var _restart_button := Button.new()
 var _tween: Tween
 var _queued := Callable()
 ## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
@@ -68,10 +67,7 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if state == null:
 		return
-	if event is InputEventKey and event.pressed:
-		if not _dragging:
-			_on_key(event)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_press_at = event.position
 			_can_tap = true
@@ -145,26 +141,7 @@ static func _tilt(shift: Vector2, angle: float) -> Basis:
 	return Basis(Vector3(-shift.y, shift.x, 0), angle)
 
 
-func _on_key(key: InputEventKey) -> void:
-	var code := key.physical_keycode
-	if key.echo and (_is_busy() or not MOVE_KEYS.has(code)):
-		return
-	if MOVE_KEYS.has(code):
-		_move(MOVE_KEYS[code])
-	elif TURN_KEYS.has(code):
-		_turn(TURN_KEYS[code])
-	elif code == KEY_ENTER:
-		_next_level()
-	elif code == KEY_Z:
-		_undo()
-	elif code == KEY_R:
-		_restart()
-
-
 func _on_tap(point: Vector2) -> void:
-	if state.is_won():
-		_next_level()
-		return
 	var size := state.level.grid.size
 	var offset := point - get_viewport().get_visible_rect().get_center()
 	var cell := Vector2i((Vector2(offset.x, -offset.y) / BOARD_PX * size + Vector2.ONE * size / 2.0).floor())
@@ -193,7 +170,9 @@ func _start_tween() -> void:
 func _run_queued() -> void:
 	var action := _queued
 	_queued = Callable()
-	if action.is_valid():
+	if state.is_won():
+		_celebrate()
+	elif action.is_valid():
 		action.call()
 
 
@@ -235,13 +214,37 @@ func _spring_back(blocked: bool) -> void:
 			_tween.tween_property(_player, "scale", normal_scale, 0.07)
 
 
-func _next_level() -> void:
-	if not _postponed(_next_level) and state.is_won() and level_index + 1 < LEVEL_COUNT:
-		_load_level(level_index + 1)
+## Kulka podskakuje, a klocki znikają falą, kończąc na celu. Potem wchodzi następny poziom.
+func _celebrate() -> void:
+	var ball := _ball_scale()
+	_tween = create_tween().set_trans(Tween.TRANS_SINE)
+	for i in 2:
+		_tween.tween_property(_player, "scale", ball * 1.6, CHEER_TIME / 4.0)
+		_tween.tween_property(_player, "scale", ball, CHEER_TIME / 4.0)
+	if level_index + 1 == LEVEL_COUNT:
+		return
+	_tween.tween_interval(0.3)
+	var tilted := state.orientation.basis() * _tilt(Vector2.ONE.normalized(), WAVE_TILT)
+	_tween.tween_property(pivot, "quaternion", tilted.get_rotation_quaternion(), WAVE_TIME)
+	_wave(ball, HIDDEN_SCALE)
+	_tween.finished.connect(func() -> void: _load_level(level_index + 1, true))
 
 
-func _load_level(index: int) -> void:
+## Dokłada do _tween falę zmiany wielkości klocków: znikanie idzie ku kulce, pojawianie od niej.
+func _wave(ball: Vector3, to: Vector3) -> void:
+	var hiding := to == HIDDEN_SCALE
+	var farthest := state.level.grid.size * sqrt(3.0)
+	for pos: Vector3i in blocks:
+		var part := Vector3(pos).distance_to(Vector3(state.pos)) / farthest
+		var delay := (1.0 - part if hiding else part) * WAVE_TIME * 0.6
+		_tween.parallel().tween_property(blocks[pos], "scale", to, WAVE_TIME * 0.4).set_delay(delay)
+	var ball_to := HIDDEN_SCALE if hiding else ball
+	_tween.parallel().tween_property(_player, "scale", ball_to, WAVE_TIME * 0.4).set_delay(WAVE_TIME * 0.6)
+
+
+func _load_level(index: int, animated := false) -> void:
 	level_index = index
+	_queued = Callable()
 	var level := LevelLoader.load_file("res://levels/%02d.txt" % (index + 1))
 	if level.error != "":
 		state = null
@@ -260,6 +263,13 @@ func _load_level(index: int) -> void:
 	for pos: Vector3i in blocks:
 		_material(pos).albedo_color = _color(pos)
 	_update_hud()
+	if animated:
+		for block: MeshInstance3D in blocks.values():
+			block.scale = HIDDEN_SCALE
+		_player.scale = HIDDEN_SCALE
+		_start_tween()
+		_tween.set_trans(Tween.TRANS_SINE).tween_interval(0.05)
+		_wave(_ball_scale(), Vector3.ONE)
 
 
 ## Plansza ma zawsze BOARD_PX pikseli, żeby krawędzie i kliknięcia do niej pasowały.
@@ -413,7 +423,7 @@ func _build_hud() -> void:
 	_edge_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_edge_root)
 	_edge_root.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	for side: Vector2i in TURN_KEYS.values():
+	for side in SIDES:
 		_add_blocked_edge(side)
 
 	var box := VBoxContainer.new()
@@ -428,11 +438,28 @@ func _build_hud() -> void:
 		box.add_child(label)
 
 	var help := Label.new()
-	help.text = "Ruch: strzałki lub kliknięcie sąsiedniego pola\nObrót: przeciągnij kostkę lub WASD\nPodgląd: przechyl kostkę mniej niż do połowy i puść\nZ: cofnij   R: restart"
+	help.text = "Ruch: dotknij sąsiedniego pola\nObrót: przeciągnij kostkę\nPodgląd: przeciągnij trochę i puść"
 	help.modulate = Color(1, 1, 1, 0.6)
-	help.add_theme_font_size_override("font_size", 15)
+	help.add_theme_font_size_override("font_size", 19)
 	layer.add_child(help)
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
+
+	var buttons := HBoxContainer.new()
+	buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	buttons.add_theme_constant_override("separation", 16)
+	_setup_button(buttons, _undo_button, "Cofnij", _undo)
+	_setup_button(buttons, _restart_button, "Restart", _restart)
+	layer.add_child(buttons)
+	buttons.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+
+
+func _setup_button(parent: Control, button: Button, text: String, action: Callable) -> void:
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = Vector2(130, 76)
+	button.add_theme_font_size_override("font_size", 24)
+	button.pressed.connect(action)
+	parent.add_child(button)
 
 
 func _add_blocked_edge(side: Vector2i) -> void:
@@ -450,9 +477,13 @@ func _update_hud() -> void:
 		_blocked_edges[side].visible = not state.is_won() and not state.can_turn(side)
 	_title.text = "%d/%d  %s" % [level_index + 1, LEVEL_COUNT, state.level.name]
 	_status.text = "Obroty: %d (minimum %d)   Kroki: %d" % [state.turns, _min_turns, state.steps]
+	var last := level_index + 1 == LEVEL_COUNT
+	_undo_button.disabled = state.is_won() or not state.can_undo()
+	# Po ostatnim poziomie nic się samo nie wczytuje, więc można go powtórzyć.
+	_restart_button.disabled = not state.can_undo() or (state.is_won() and not last)
 	if not state.is_won():
 		_message.text = ""
-	elif level_index + 1 < LEVEL_COUNT:
-		_message.text = "Cel osiągnięty!\nEnter lub kliknięcie: dalej"
+	elif not last:
+		_message.text = "Idealnie!" if state.turns == _min_turns else "Udało się!"
 	else:
 		_message.text = "To był ostatni poziom!"

@@ -1,4 +1,4 @@
-# Rzut
+# Facehop
 
 Prototyp gry logicznej w Godot 4.8. Plansza to sześcian z klocków, ale widać tylko płaski
 rzut jednej z jego sześciu ścian. Dojdź do zielonego pola, obracając sześcian jak najmniej razy.
@@ -19,13 +19,14 @@ Uruchomienie: `godot --path .`
 
 ## Sterowanie
 
-| | Klawiatura | Mysz lub dotyk |
-|---|---|---|
-| Ruch | strzałki | kliknięcie sąsiedniego pola |
-| Obrót | WASD (z której strony wchodzi ściana) | przeciągnięcie o ponad połowę planszy |
-| Zajrzenie na bok | | krótsze przeciągnięcie |
-| Cofnij / restart | Z / R | |
-| Następny poziom | Enter | kliknięcie po wygranej |
+| | Dotyk lub mysz |
+|---|---|
+| Ruch | dotknięcie sąsiedniego pola |
+| Obrót | przeciągnięcie o ponad połowę planszy |
+| Zajrzenie na bok | krótsze przeciągnięcie |
+| Cofnij / restart | przyciski |
+
+Po dojściu do celu następny poziom wczytuje się sam.
 
 ## Poziomy
 
@@ -44,5 +45,13 @@ Po zmianie poziomu sprawdź `EXPECTED` w `tests/test_levels.gd`.
 
     godot --headless --path . --import
     godot --headless --path . -s res://addons/gut/gut_cmdln.gd -gdir=res://tests -gexit
+
+## Wersja webowa
+
+    mkdir -p build/web
+    godot --headless --path . --export-release "Web" build/web/index.html
+
+Wypchnięcie tagu `v*` uruchamia testy, eksport i publikację na GitHub Pages
+(`.github/workflows/pages.yml`). W ustawieniach repozytorium źródłem Pages musi być „GitHub Actions”.
 
 Plan w `docs/superpowers/plans/` opisuje pierwszą wersję z trzema rzutami i jest już historyczny.
