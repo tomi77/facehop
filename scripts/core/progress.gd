@@ -1,13 +1,14 @@
 class_name Progress
 extends RefCounted
 ## Zapamiętuje między uruchomieniami bieżący i najdalszy odblokowany poziom (indeksy od 0)
-## oraz opis pierwszej wygranej na każdym poziomie.
+## opis pierwszej wygranej na każdym poziomie i to, czy dźwięk jest włączony.
 
 const DEFAULT_PATH := "user://progress.cfg"
 
 var current := 0
 var unlocked := 0
 var results := {}
+var sound := true
 
 var _path: String
 var _level_count: int
@@ -22,6 +23,8 @@ func _init(level_count: int, path := DEFAULT_PATH) -> void:
 		return
 	unlocked = _index(file.get_value("progress", "unlocked", 0), level_count - 1)
 	current = _index(file.get_value("progress", "current", 0), unlocked)
+	var saved_sound: Variant = file.get_value("settings", "sound", true)
+	sound = saved_sound if saved_sound is bool else true
 	for index in level_count:
 		var result: Variant = file.get_value("results", str(index), "")
 		if result is String and result != "":
@@ -46,10 +49,16 @@ func record(index: int, description: String) -> void:
 		_save()
 
 
+func set_sound(on: bool) -> void:
+	sound = on
+	_save()
+
+
 func _save() -> void:
 	var file := ConfigFile.new()
 	file.set_value("progress", "unlocked", unlocked)
 	file.set_value("progress", "current", current)
+	file.set_value("settings", "sound", sound)
 	for index: int in results:
 		file.set_value("results", str(index), results[index])
 	var error := file.save(_path)

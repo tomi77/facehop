@@ -77,9 +77,9 @@ func test_ball_hops_over_blocks_and_lands() -> void:
 	var normal := board._front()
 	var top := maxf(from.dot(normal), to.dot(normal))
 	var peak := -INF
-	while board._is_busy():
+	board._tween.pause()  # stałe kroki zamiast klatek, żeby wynik nie zależał od obciążenia
+	while board._tween.custom_step(0.01):
 		peak = maxf(peak, board._player.position.dot(normal))
-		await wait_process_frames(1)
 	assert_gt(peak, top + 0.2)
 	assert_true(board.pivot.basis.is_equal_approx(board.state.orientation.basis()), "przechył wraca")
 	assert_true(board._player.position.is_equal_approx(to))
@@ -268,3 +268,35 @@ func test_results_describe_first_win_and_current_level() -> void:
 	var text := board._results_text()
 	assert_string_contains(text, "1. Skrót: obroty 0 (min. 0)")
 	assert_false("W TOKU" in text)
+
+
+func test_shadow_lies_under_ball_after_hop_and_turn() -> void:
+	board._move(_free_move())
+	await wait_seconds(1.0)
+	board._turn(_free_side())
+	await wait_seconds(BoardView.TURN_TIME + 0.3)
+	var front := board._front()
+	var gap := board._player.position - board._shadow.position
+	assert_almost_eq(gap.dot(front), BoardView.BALL_HEIGHT - BlockMeshes.HALF, 0.01)
+	assert_lt((gap - front * gap.dot(front)).length(), 0.06)
+	assert_gt(board._shadow.basis.z.normalized().dot(front), 0.99)
+	assert_almost_eq(board._shadow_material.albedo_color.a, 1.0, 0.001)
+
+
+func test_sound_button_mutes_and_is_remembered() -> void:
+	board._sound_button.pressed.emit()
+	assert_false(board._sounds.enabled)
+	assert_false(_new_board()._sounds.enabled)
+	board._sound_button.pressed.emit()
+	assert_true(board._sounds.enabled)
+
+
+func test_about_shows_license_and_pauses_clock() -> void:
+	assert_false(board._about.visible)
+	board._about_button.pressed.emit()
+	assert_true(board._about.visible)
+	assert_string_contains(board._about._text.text, "Juan Linietsky")
+	assert_string_contains(board._about._text.text, "FreeType")
+	var before := board._attempt.seconds
+	await wait_seconds(0.3)
+	assert_eq(board._attempt.seconds, before)

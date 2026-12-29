@@ -3,8 +3,12 @@ config_version=5
 [application]
 
 config/name="Facehop"
+config/version="0.3.0"
+config/icon="res://icon.svg"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 run/main_scene="res://scenes/main.tscn"
+boot_splash/bg_color=Color(0.957, 0.918, 0.851, 1)
+boot_splash/image="res://splash.png"
 
 [display]
 

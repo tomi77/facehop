@@ -4,10 +4,14 @@ extends Node3D
 
 const LEVEL_COUNT := 12
 const TURN_TIME := 0.6
-const MOVE_TIME := 0.2
+const MOVE_TIME := 0.26
+## Część skoku od tego momentu to lądowanie: kulka się spłaszcza i wraca do kształtu.
+const LANDING := 0.75
 ## Skok w głąb trwa dłużej o tyle na każdą pokonaną warstwę.
 const DEPTH_TIME := 0.05
 const HOP_HEIGHT := 0.6
+## Odległość środka leżącej kulki od środka klocka.
+const BALL_HEIGHT := 0.6
 const BOARD_PX := 450.0
 ## Krótszy ruch wskaźnika to kliknięcie, dłuższy przechyla kostkę.
 const DRAG_PX := 12.0
@@ -18,12 +22,6 @@ const SPRING_TIME := 0.25
 const BALL_FAR_SCALE := 0.65
 const BALL_NEAR_SCALE := 1.2
 const BLOCKED_EDGE_PX := 6.0
-const FLOOR_COLOR := Color("8fb8de")
-const WALL_COLOR := Color("8a4b4b")
-const GOAL_COLOR := Color("5fd068")
-const BLOCKED_COLOR := Color("d9534f")
-const PLAYER_COLOR := Color("ffd23f")
-const FAR_BRIGHTNESS := 0.45
 const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 const CHEER_TIME := 0.6
 ## Czas, w którym klocki znikają po wygranej, a potem pojawiają się w nowym poziomie.
@@ -40,11 +38,20 @@ var pivot := Node3D.new()
 var progress_path := Progress.DEFAULT_PATH
 
 var _progress: Progress
+var _palette: Palette
+var _environment := Environment.new()
+var _theme := Theme.new()
+var _floor_mesh := BlockMeshes.floor_block()
+var _wall_mesh := BlockMeshes.wall_block()
+var _goal_mesh := BlockMeshes.goal_block()
 var _attempt: Attempt
 var _min_turns := 0
 var _board := Node3D.new()
 var _camera := Camera3D.new()
 var _player := MeshInstance3D.new()
+## Miękki cień na klocku, na którym leży kulka. Znika w locie.
+var _shadow := MeshInstance3D.new()
+var _shadow_material := StandardMaterial3D.new()
 var _title := Label.new()
 var _status := Label.new()
 var _message := Label.new()
@@ -53,9 +60,13 @@ var _restart_button := Button.new()
 var _previous_button := Button.new()
 var _next_button := Button.new()
 var _results_button := Button.new()
+var _sound_button := Button.new()
+var _sounds := Sounds.new()
+var _about_button := Button.new()
+var _about := AboutPanel.new()
 var _tween: Tween
 var _queued := Callable()
-## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
+## Ciemne krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
 var _blocked_edges := {}
 var _edge_root := Control.new()
 var _press_at := Vector2.INF
@@ -68,14 +79,16 @@ var _ball_normal := Vector3.BACK
 func _ready() -> void:
 	_build_scene()
 	_build_hud()
+	add_child(_sounds)
 	get_viewport().size_changed.connect(_fit_camera)
 	_progress = Progress.new(LEVEL_COUNT, progress_path)
+	_set_sound(_progress.sound)
 	_load_level(_progress.current)
 
 
 ## Limit pomija czas, gdy gra leżała w tle.
 func _process(delta: float) -> void:
-	if _attempt != null and not state.is_won():
+	if _attempt != null and not state.is_won() and not _about.visible:
 		_attempt.seconds += minf(delta, 0.25)
 
 
@@ -205,6 +218,16 @@ func _restart() -> void:
 		_animate()
 
 
+func _toggle_sound() -> void:
+	_set_sound(not _sounds.enabled)
+	_progress.set_sound(_sounds.enabled)
+
+
+func _set_sound(on: bool) -> void:
+	_sounds.enabled = on
+	_sound_button.icon = preload("res://icons/sound_on.svg") if on else preload("res://icons/sound_off.svg")
+
+
 func _results_text() -> String:
 	_attempt.turns = state.turns
 	return Attempt.summary(_progress.results, level_index, _attempt)
@@ -253,6 +276,7 @@ func _spring_back(blocked: bool) -> void:
 		_tween.tween_property(pivot, "quaternion", _target_rotation(), SPRING_TIME).set_trans(Tween.TRANS_SINE)
 	_tween.tween_property(_edge_root, "modulate:a", 1.0, 0.05)
 	if blocked:
+		_sounds.play(&"blocked")
 		var normal_scale := _ball_scale()
 		for i in 2:
 			_tween.tween_property(_player, "scale", normal_scale * 0.3, 0.07)
@@ -264,6 +288,7 @@ func _celebrate() -> void:
 	_attempt.turns = state.turns
 	_progress.record(level_index, "%s: %s" % [_attempt.level_name, _attempt.describe()])
 	_progress.complete(level_index)
+	_sounds.play(&"win")
 	_update_hud()
 	var ball := _ball_scale()
 	_tween = create_tween().set_trans(Tween.TRANS_SINE)
@@ -288,7 +313,8 @@ func _wave(ball: Vector3, to: Vector3) -> void:
 		var delay := (1.0 - part if hiding else part) * WAVE_TIME * 0.6
 		_tween.parallel().tween_property(blocks[pos], "scale", to, WAVE_TIME * 0.4).set_delay(delay)
 	var ball_to := HIDDEN_SCALE if hiding else ball
-	_tween.parallel().tween_property(_player, "scale", ball_to, WAVE_TIME * 0.4).set_delay(WAVE_TIME * 0.6)
+	for part: Node3D in [_player, _shadow]:
+		_tween.parallel().tween_property(part, "scale", ball_to, WAVE_TIME * 0.4).set_delay(WAVE_TIME * 0.6)
 
 
 func _load_level(index: int, animated := false) -> void:
@@ -305,6 +331,7 @@ func _load_level(index: int, animated := false) -> void:
 	_min_turns = Solver.min_turns(level)
 	_attempt = Attempt.new(level.name, _min_turns)
 	_progress.enter(index)
+	_apply_palette(Palette.for_level(index))
 	_build_blocks(level)
 	_fit_camera()
 	pivot.position = Vector3.ONE * (level.grid.size - 1) / 2.0
@@ -312,6 +339,8 @@ func _load_level(index: int, animated := false) -> void:
 	_player.position = _player_position()
 	_player.scale = _ball_scale()
 	_ball_normal = _front()
+	_place_shadow(_player.position, state.orientation.basis())
+	_shadow.scale = _player.scale
 	for pos: Vector3i in blocks:
 		_material(pos).albedo_color = _color(pos)
 	_update_hud()
@@ -319,6 +348,7 @@ func _load_level(index: int, animated := false) -> void:
 		for block: MeshInstance3D in blocks.values():
 			block.scale = HIDDEN_SCALE
 		_player.scale = HIDDEN_SCALE
+		_shadow.scale = HIDDEN_SCALE
 		_start_tween()
 		_tween.set_trans(Tween.TRANS_SINE).tween_interval(0.05)
 		_wave(_ball_scale(), Vector3.ONE)
@@ -334,14 +364,13 @@ func _build_blocks(level: Level) -> void:
 	for block: MeshInstance3D in blocks.values():
 		block.queue_free()
 	blocks.clear()
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3.ONE * 0.94
 	for pos: Vector3i in level.grid.occupied():
 		var block := MeshInstance3D.new()
 		var material := StandardMaterial3D.new()
 		material.roughness = 1.0
 		material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-		block.mesh = mesh
+		material.vertex_color_use_as_albedo = true
+		block.mesh = _mesh_for(level, pos)
 		block.material_override = material
 		block.position = pos
 		_board.add_child(block)
@@ -369,10 +398,14 @@ func _animate() -> void:
 			arc = (old_normal + normal) * HOP_HEIGHT
 	_start_tween()
 	_tween.set_parallel().set_trans(Tween.TRANS_SINE)
+	var land := _place_shadow.bind(to, state.orientation.basis())
+	_tween.tween_callback(land).set_delay(duration * LANDING / 2.0)
 	var hop := _tween.tween_method(_hop.bind(from, to, arc, _player.scale, _ball_scale()), 0.0, 1.0, duration)
 	if not turning:
 		hop.set_trans(Tween.TRANS_LINEAR)
+	_tween.tween_callback(_sounds.land.bind(_nearness(state.pos))).set_delay(duration * LANDING)
 	if turning:
+		_sounds.play(&"turn")
 		_tween.tween_property(pivot, "quaternion", _target_rotation(), duration)
 		for pos: Vector3i in blocks:
 			_tween.tween_property(_material(pos), "albedo_color", _color(pos), duration)
@@ -387,9 +420,21 @@ func _animate() -> void:
 
 ## Kulka rośnie w locie, bo w płaskim rzucie samego zbliżenia do kamery nie widać.
 func _hop(t: float, from: Vector3, to: Vector3, arc: Vector3, from_scale: Vector3, to_scale: Vector3) -> void:
-	var height := 4.0 * t * (1.0 - t)
-	_player.position = from.lerp(to, t) + arc * height
-	_player.scale = from_scale.lerp(to_scale, t) * (1.0 + 0.4 * height)
+	var flight := minf(t / LANDING, 1.0)
+	var height := 4.0 * flight * (1.0 - flight)
+	var squash := sin(PI * maxf(t - LANDING, 0.0) / (1.0 - LANDING))
+	var size := from_scale.lerp(to_scale, flight) * (1.0 + 0.4 * height)
+	_player.position = from.lerp(to, flight) + arc * height - _ball_normal * 0.06 * squash
+	_player.scale = size * (Vector3.ONE * (1.0 + 0.2 * squash) - _ball_normal.abs() * 0.5 * squash)
+	_shadow.scale = size
+	_shadow_material.albedo_color.a = 1.0 - height
+
+
+## `ball` to środek leżącej kulki, a `facing` układ ściany, na której leży.
+func _place_shadow(ball: Vector3, facing: Basis) -> void:
+	var on_surface := ball - facing.z * (BALL_HEIGHT - BlockMeshes.HALF - 0.004)
+	# Światło pada z prawej z góry, więc cień ucieka w lewo i w dół.
+	_shadow.transform = Transform3D(facing, on_surface - (facing.x + facing.y) * 0.035).scaled_local(_shadow.scale)
 
 
 func _sway(t: float, base: Basis) -> void:
@@ -411,21 +456,52 @@ func _ball_scale() -> Vector3:
 
 ## Postać leży na ścianie klocka zwróconej do kamery.
 func _player_position() -> Vector3:
-	return Vector3(state.pos) + _front() * 0.6
+	return Vector3(state.pos) + _front() * BALL_HEIGHT
 
 
 func _material(pos: Vector3i) -> StandardMaterial3D:
 	return blocks[pos].material_override
 
 
+func _mesh_for(level: Level, pos: Vector3i) -> ArrayMesh:
+	if pos == level.goal:
+		return _goal_mesh
+	return _wall_mesh if level.grid.get_cell(pos) == Grid.Cell.WALL else _floor_mesh
+
+
 func _color(pos: Vector3i) -> Color:
-	var base := FLOOR_COLOR
+	var base := _palette.floor_color
 	if pos == state.level.goal:
-		base = GOAL_COLOR
+		base = Palette.GOAL
 	elif state.level.grid.get_cell(pos) == Grid.Cell.WALL:
-		base = WALL_COLOR
-	var brightness := lerpf(FAR_BRIGHTNESS, 1.0, _nearness(pos))
-	return Color(base.r * brightness, base.g * brightness, base.b * brightness)
+		base = _palette.wall
+	return _palette.fogged(base, _nearness(pos))
+
+
+func _apply_palette(palette: Palette) -> void:
+	_palette = palette
+	_environment.background_color = palette.background
+	_shadow_material.albedo_color = palette.ink
+	_theme.set_color("font_color", "Label", palette.ink)
+	for state_name: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+		_theme.set_color(state_name, "Button", palette.ink)
+		_theme.set_color(state_name.replace("font_color", "icon_normal_color").replace("font_", "icon_"), "Button", palette.ink)
+	for state_name: String in ["font_disabled_color", "icon_disabled_color"]:
+		_theme.set_color(state_name, "Button", Color(palette.ink, 0.3))
+	var strengths := { normal = 0.12, hover = 0.18, pressed = 0.28, disabled = 0.05 }
+	for style_name: String in strengths:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(palette.ink, strengths[style_name])
+		style.set_corner_radius_all(18)
+		style.set_content_margin_all(12)
+		_theme.set_stylebox(style_name, "Button", style)
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = palette.background
+	panel.set_corner_radius_all(24)
+	panel.set_content_margin_all(28)
+	_theme.set_stylebox("panel", "PanelContainer", panel)
+	for edge: ColorRect in _blocked_edges.values():
+		edge.color = palette.ink
 
 
 ## 0 = najdalsza warstwa, 1 = najbliższa kamerze.
@@ -439,6 +515,7 @@ func _build_scene() -> void:
 	add_child(pivot)
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.position = Vector3(0, 0, 20)
+	_camera.far = 40.0  # krótki zakres = dokładna głębia dla znaków na klockach
 	pivot.add_child(_camera)
 	# Skośne światło obraca się z kamerą: w rzucie wszystkie ściany są równo jasne,
 	# a w trakcie obrotu cieniowanie zdradza bryłę.
@@ -446,31 +523,53 @@ func _build_scene() -> void:
 	light.rotation_degrees = Vector3(-25, 35, 0)
 	_camera.add_child(light)
 
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("14161c")
-	# Skośne światło daje przedniej ścianie ok. 0,74 jasności, resztę dopełnia otoczenie.
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color.WHITE
-	environment.ambient_light_energy = 0.26
+	_environment.background_mode = Environment.BG_COLOR
+	# Przednia ściana dostaje razem ok. 1,0 jasności, więc kolory w rzucie są takie jak w palecie.
+	light.light_energy = 0.62
+	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_environment.ambient_light_color = Color.WHITE
+	_environment.ambient_light_energy = 0.54
 	var world := WorldEnvironment.new()
-	world.environment = environment
+	world.environment = _environment
 	add_child(world)
 
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.28
 	sphere.height = 0.56
 	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = PLAYER_COLOR
+	material.albedo_color = Palette.BALL
+	material.roughness = 0.3  # gładka, z odblaskiem, w odróżnieniu od matowych klocków
+	material.metallic_specular = 0.6
 	_player.mesh = sphere
 	_player.material_override = material
 	_board.add_child(_player)
 
+	var fade := Gradient.new()
+	fade.offsets = [0.45, 1.0]
+	fade.colors = [Color(1, 1, 1, 0.55), Color(1, 1, 1, 0.0)]
+	var blob := GradientTexture2D.new()
+	blob.gradient = fade
+	blob.fill = GradientTexture2D.FILL_RADIAL
+	blob.fill_from = Vector2(0.5, 0.5)
+	blob.fill_to = Vector2(1.0, 0.5)
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * 0.76
+	_shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shadow_material.albedo_texture = blob
+	_shadow.mesh = quad
+	_shadow.material_override = _shadow_material
+	_board.add_child(_shadow)
+
 
 func _build_hud() -> void:
-	var layer := CanvasLayer.new()
-	add_child(layer)
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	var layer := Control.new()
+	layer.theme = _theme
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(layer)
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_edge_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_edge_root)
@@ -485,23 +584,29 @@ func _build_hud() -> void:
 	_title.add_theme_font_size_override("font_size", 26)
 	_status.add_theme_font_size_override("font_size", 20)
 	_message.add_theme_font_size_override("font_size", 24)
-	_message.modulate = GOAL_COLOR
 	var header := HBoxContainer.new()
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_theme_constant_override("separation", 12)
-	_setup_button(header, _previous_button, "<", _browse.bind(-1), Vector2(64, 64))
-	_setup_button(header, _next_button, ">", _browse.bind(1), Vector2(64, 64))
+	_setup_button(header, _previous_button, "", preload("res://icons/previous.svg"), _browse.bind(-1), Vector2(64, 64))
+	_setup_button(header, _next_button, "", preload("res://icons/next.svg"), _browse.bind(1), Vector2(64, 64))
 	header.add_child(_title)
 	box.add_child(header)
 	for label: Label in [_status, _message]:
 		box.add_child(label)
 
-	_setup_button(layer, _results_button, "Wyniki", _share_results, Vector2(130, 64))
-	_results_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	var corner := HBoxContainer.new()
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	corner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	corner.add_theme_constant_override("separation", 8)
+	_setup_button(corner, _about_button, "", preload("res://icons/about.svg"), _about.open, Vector2(64, 64))
+	_setup_button(corner, _sound_button, "", preload("res://icons/sound_on.svg"), _toggle_sound, Vector2(64, 64))
+	_setup_button(corner, _results_button, "Wyniki", preload("res://icons/share.svg"), _share_results, Vector2(130, 64))
+	layer.add_child(corner)
+	corner.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
 
 	var help := Label.new()
 	help.text = "Ruch: dotknij sąsiedniego pola\nObrót: przeciągnij kostkę\nPodgląd: przeciągnij trochę i puść"
-	help.modulate = Color(1, 1, 1, 0.6)
+	help.modulate.a = 0.7
 	help.add_theme_font_size_override("font_size", 19)
 	layer.add_child(help)
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
@@ -509,14 +614,20 @@ func _build_hud() -> void:
 	var buttons := HBoxContainer.new()
 	buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	buttons.add_theme_constant_override("separation", 16)
-	_setup_button(buttons, _undo_button, "Cofnij", _undo)
-	_setup_button(buttons, _restart_button, "Restart", _restart)
+	buttons.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_setup_button(buttons, _undo_button, "Cofnij", preload("res://icons/undo.svg"), _undo)
+	_setup_button(buttons, _restart_button, "Restart", preload("res://icons/restart.svg"), _restart)
 	layer.add_child(buttons)
 	buttons.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
 
+	layer.add_child(_about)
+	_about.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func _setup_button(parent: Node, button: Button, text: String, action: Callable, min_size := Vector2(130, 76)) -> void:
+
+func _setup_button(parent: Control, button: Button, text: String, icon: Texture2D, action: Callable, min_size := Vector2(130, 76)) -> void:
 	button.text = text
+	button.icon = icon
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if text == "" else HORIZONTAL_ALIGNMENT_LEFT
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = min_size
 	button.add_theme_font_size_override("font_size", 24)
@@ -526,7 +637,6 @@ func _setup_button(parent: Node, button: Button, text: String, action: Callable,
 
 func _add_blocked_edge(side: Vector2i) -> void:
 	var edge := ColorRect.new()
-	edge.color = BLOCKED_COLOR
 	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	edge.size = Vector2(BLOCKED_EDGE_PX, BOARD_PX) if side.x != 0 else Vector2(BOARD_PX, BLOCKED_EDGE_PX)
 	edge.position = Vector2(side.x, -side.y) * (BOARD_PX / 2.0 + BLOCKED_EDGE_PX) - edge.size / 2.0

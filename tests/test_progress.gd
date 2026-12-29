@@ -55,3 +55,10 @@ func test_remembers_only_first_result() -> void:
 	progress.record(2, "drugi")
 	progress.enter(1)
 	assert_eq(Progress.new(12, PATH).results, { 2: "pierwszy" })
+
+
+func test_remembers_muted_sound() -> void:
+	var progress := Progress.new(12, PATH)
+	assert_true(progress.sound)
+	progress.set_sound(false)
+	assert_false(Progress.new(12, PATH).sound)
