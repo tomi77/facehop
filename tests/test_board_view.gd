@@ -73,6 +73,10 @@ func test_tap_on_preview_turns_to_that_side() -> void:
 	var point := _center() + Vector2(side.x, -side.y) * BoardView.PREVIEW_DISTANCE_PX
 	_mouse(point, true)
 	_mouse(point, false)
+	assert_eq(board.state.turns, 0, "ukryty podgląd nie reaguje na kliknięcie")
+	_press(KEY_SPACE)
+	_mouse(point, true)
+	_mouse(point, false)
 	assert_eq(board.state.orientation.face, expected.face)
 
 
@@ -131,3 +135,31 @@ func test_command_during_hop_waits_for_landing() -> void:
 	await wait_seconds(1.2)
 	assert_eq(board.state.pos, start)
 	assert_true(board._player.position.is_equal_approx(board._player_position()))
+
+
+func test_previews_show_only_while_space_is_held() -> void:
+	assert_false(board._preview_root.visible)
+	_press(KEY_SPACE)
+	assert_true(board._preview_root.visible)
+	var release := InputEventKey.new()
+	release.physical_keycode = KEY_SPACE
+	board._unhandled_input(release)
+	assert_false(board._preview_root.visible)
+
+
+func test_red_edges_mark_exactly_blocked_turns() -> void:
+	var blocked := 0
+	for index in BoardView.LEVEL_COUNT:
+		board._load_level(index)
+		for side in SIDES:
+			var face := board.state.orientation.turned(side).face
+			var free := board.state.level.grid.is_visible_from(board.state.pos, face)
+			assert_eq(board._blocked_edges[side].visible, not free)
+			blocked += int(not free)
+	assert_gt(blocked, 0)
+
+
+func test_cube_map_does_not_cover_previews() -> void:
+	await wait_process_frames(2)
+	for preview in board._previews:
+		assert_false(board.cube_map.get_global_rect().intersects(preview.get_global_rect()))

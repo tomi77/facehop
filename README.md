@@ -13,9 +13,9 @@ Uruchomienie: `godot --path .`
 - Sześcian obraca się o 90° na jedną z czterech sąsiednich ścian. Nie można obrócić,
   jeśli po obrocie coś zasłaniałoby postać.
 - Jaśniejszy klocek leży bliżej kamery.
-- Podglądy wokół planszy pokazują sąsiednie ściany w ułożeniu po obrocie. Małe kropki to
-  pola, na które dojdziesz bez obracania. Czerwona ramka oznacza zablokowany obrót.
-- Bryła w prawym dolnym rogu to ta sama plansza widziana pod kątem. Biała ramka oznacza
+- Czerwona krawędź planszy oznacza, że w tę stronę nie można teraz obrócić.
+- Przytrzymana spacja pokazuje wokół planszy sąsiednie ściany w ułożeniu po obrocie.
+- Bryła po prawej to ta sama plansza widziana pod kątem. Biała ramka oznacza
   ścianę, na którą patrzysz.
 
 ## Sterowanie
@@ -24,6 +24,7 @@ Uruchomienie: `godot --path .`
 |---|---|---|
 | Ruch | strzałki | kliknięcie sąsiedniego pola |
 | Obrót | WASD (z której strony wchodzi ściana) | przeciągnięcie albo kliknięcie podglądu |
+| Podgląd sąsiednich ścian | spacja (przytrzymana) | |
 | Cofnij / restart | Z / R | |
 | Następny poziom | Enter | kliknięcie po wygranej |
 

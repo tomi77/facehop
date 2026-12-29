@@ -3,7 +3,7 @@ extends SubViewportContainer
 ## Miniatura całej bryły widziana pod kątem. Patrzy na ten sam świat co główna kamera
 ## i obraca się razem z nią. Biała ramka to ściana, na którą gracz właśnie patrzy.
 
-const SIZE_PX := 240
+const SIZE_PX := 300
 ## Warstwa widoczna tylko tutaj: krawędzie sześcianu i ramka przedniej ściany.
 const LAYER := 2
 const EDGE_COLOR := Color("4a5060")
@@ -32,7 +32,7 @@ func _init(pivot: Node3D) -> void:
 
 
 func set_grid_size(grid_size: int) -> void:
-	camera.size = grid_size * 1.75
+	camera.size = grid_size * 1.6
 	for child in _edges.get_children() + _front.get_children():
 		child.queue_free()
 	var half := grid_size / 2.0

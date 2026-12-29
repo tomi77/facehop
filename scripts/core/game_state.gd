@@ -39,15 +39,17 @@ func try_move(dir: Vector2i) -> bool:
 	return true
 
 
+## Czy po obrocie w stronę `dir` postać byłaby widoczna.
+func can_turn(dir: Vector2i) -> bool:
+	return level.grid.is_visible_from(pos, orientation.turned(dir).face)
+
+
 ## Obraca sześcian tak, że na przód wchodzi ściana leżąca z boku `dir`.
 func try_turn(dir: Vector2i) -> bool:
-	if is_won():
-		return false
-	var next := orientation.turned(dir)
-	if not level.grid.is_visible_from(pos, next.face):
+	if is_won() or not can_turn(dir):
 		return false
 	_remember()
-	orientation = next
+	orientation = orientation.turned(dir)
 	turns += 1
 	return true
 

@@ -11,6 +11,7 @@ const HOP_HEIGHT := 0.6
 const BOARD_PX := 360.0
 const PREVIEW_DISTANCE_PX := 270.0
 const DRAG_PX := 50.0
+const BLOCKED_EDGE_PX := 6.0
 const FLOOR_COLOR := Color("8fb8de")
 const WALL_COLOR := Color("8a4b4b")
 const GOAL_COLOR := Color("5fd068")
@@ -43,6 +44,9 @@ var _tween: Tween
 var _queued := Callable()
 var _previews: Array[FacePreview] = []
 var _preview_root := Control.new()
+## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
+var _blocked_edges := {}
+var _edge_root := Control.new()
 var _press_at := Vector2.INF
 
 
@@ -56,7 +60,9 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if state == null:
 		return
-	if event is InputEventKey and event.pressed:
+	if event is InputEventKey and event.physical_keycode == KEY_SPACE:
+		_preview_root.visible = event.pressed
+	elif event is InputEventKey and event.pressed:
 		_on_key(event)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
@@ -69,6 +75,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if drag.length() >= DRAG_PX:
 			_press_at = Vector2.INF
 			_turn(turn_for_drag(drag))
+
+
+## Puszczenie spacji poza oknem do gry nie dociera.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_preview_root.visible = false
 
 
 ## Przeciągnięcie w lewo odsłania prawą ścianę, w górę ekranu: dolną.
@@ -99,7 +111,7 @@ func _on_tap(point: Vector2) -> void:
 		_next_level()
 		return
 	for preview in _previews:
-		if preview.get_global_rect().has_point(point):
+		if _preview_root.visible and preview.get_global_rect().has_point(point):
 			_turn(preview.side)
 			return
 	var size := state.level.grid.size
@@ -235,9 +247,11 @@ func _animate() -> void:
 		_tween.tween_property(pivot, "quaternion", target, duration)
 		for pos: Vector3i in blocks:
 			_tween.tween_property(_material(pos), "albedo_color", _color(pos), duration)
-		# Obracana bryła nachodzi na podglądy, więc wracają dopiero pod koniec.
+		# Obracana bryła nachodzi na podglądy i krawędzie, więc wracają dopiero pod koniec.
 		_preview_root.modulate.a = 0.0
-		_tween.tween_property(_preview_root, "modulate:a", 1.0, duration * 0.3).set_delay(duration * 0.7)
+		_edge_root.modulate.a = 0.0
+		for root: Control in [_preview_root, _edge_root]:
+			_tween.tween_property(root, "modulate:a", 1.0, duration * 0.3).set_delay(duration * 0.7)
 	_update_hud()
 
 
@@ -315,18 +329,22 @@ func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
-	_preview_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(_preview_root)
-	_preview_root.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	for root: Control in [_edge_root, _preview_root]:
+		root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(root)
+		root.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_preview_root.visible = false
 	for key: Key in TURN_KEYS:
 		var preview := FacePreview.new(TURN_KEYS[key], OS.get_keycode_string(key))
 		_previews.append(preview)
 		_preview_root.add_child(preview)
 		var center := Vector2(preview.side.x, -preview.side.y) * PREVIEW_DISTANCE_PX
 		preview.position = center - Vector2.ONE * FacePreview.BOARD_PX / 2.0
+		_add_blocked_edge(preview.side)
 
 	layer.add_child(cube_map)
-	cube_map.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	# Bez marginesu, bo tło miniatury zasłoniłoby prawy podgląd.
+	cube_map.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE)
 
 	var box := VBoxContainer.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -340,17 +358,27 @@ func _build_hud() -> void:
 		box.add_child(label)
 
 	var help := Label.new()
-	help.text = "Ruch: strzałki lub kliknięcie sąsiedniego pola\nObrót: WASD, przeciągnięcie lub kliknięcie podglądu\nZ: cofnij   R: restart"
+	help.text = "Ruch: strzałki lub kliknięcie sąsiedniego pola\nObrót: WASD, przeciągnięcie\nSpacja (przytrzymaj): podgląd sąsiednich ścian\nZ: cofnij   R: restart"
 	help.modulate = Color(1, 1, 1, 0.6)
 	help.add_theme_font_size_override("font_size", 15)
 	layer.add_child(help)
 	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 24)
 
 
+func _add_blocked_edge(side: Vector2i) -> void:
+	var edge := ColorRect.new()
+	edge.color = FacePreview.BLOCKED_COLOR
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	edge.size = Vector2(BLOCKED_EDGE_PX, BOARD_PX) if side.x != 0 else Vector2(BOARD_PX, BLOCKED_EDGE_PX)
+	edge.position = Vector2(side.x, -side.y) * (BOARD_PX / 2.0 + BLOCKED_EDGE_PX) - edge.size / 2.0
+	_edge_root.add_child(edge)
+	_blocked_edges[side] = edge
+
+
 func _update_hud() -> void:
-	var reachable := state.level.grid.reachable(state.pos, state.orientation.face)
 	for preview in _previews:
-		preview.show_state(state, reachable)
+		preview.show_state(state)
+		_blocked_edges[preview.side].visible = not state.is_won() and not state.can_turn(preview.side)
 	_title.text = "%d/%d  %s" % [level_index + 1, LEVEL_COUNT, state.level.name]
 	_status.text = "Obroty: %d (minimum %d)   Kroki: %d" % [state.turns, _min_turns, state.steps]
 	if not state.is_won():
