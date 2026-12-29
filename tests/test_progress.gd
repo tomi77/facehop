@@ -47,3 +47,11 @@ func test_out_of_range_or_wrong_type_is_safe() -> void:
 	_write("[progress]\nunlocked=\"x\"\ncurrent=3\n")
 	progress = Progress.new(12, PATH)
 	assert_eq([progress.current, progress.unlocked], [0, 0])
+
+
+func test_remembers_only_first_result() -> void:
+	var progress := Progress.new(12, PATH)
+	progress.record(2, "pierwszy")
+	progress.record(2, "drugi")
+	progress.enter(1)
+	assert_eq(Progress.new(12, PATH).results, { 2: "pierwszy" })

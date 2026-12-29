@@ -40,6 +40,7 @@ var pivot := Node3D.new()
 var progress_path := Progress.DEFAULT_PATH
 
 var _progress: Progress
+var _attempt: Attempt
 var _min_turns := 0
 var _board := Node3D.new()
 var _camera := Camera3D.new()
@@ -51,6 +52,7 @@ var _undo_button := Button.new()
 var _restart_button := Button.new()
 var _previous_button := Button.new()
 var _next_button := Button.new()
+var _results_button := Button.new()
 var _tween: Tween
 var _queued := Callable()
 ## Czerwone krawędzie planszy po stronach, w które nie można obrócić: Vector2i -> ColorRect.
@@ -69,6 +71,12 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_fit_camera)
 	_progress = Progress.new(LEVEL_COUNT, progress_path)
 	_load_level(_progress.current)
+
+
+## Limit pomija czas, gdy gra leżała w tle.
+func _process(delta: float) -> void:
+	if _attempt != null and not state.is_won():
+		_attempt.seconds += minf(delta, 0.25)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -117,6 +125,7 @@ func _on_release(point: Vector2) -> void:
 	_dragging = false
 	var dir := turn_for_drag(drag)
 	if dir == Vector2i.ZERO or state.is_won():
+		_attempt.peeks += 1
 		_spring_back(false)
 	else:
 		_turn(dir)
@@ -185,13 +194,35 @@ func _run_queued() -> void:
 
 func _undo() -> void:
 	if not _postponed(_undo) and state.undo():
+		_attempt.undos += 1
 		_animate()
 
 
 func _restart() -> void:
 	if not _postponed(_restart):
 		state.restart()
+		_attempt.restarts += 1
 		_animate()
+
+
+func _results_text() -> String:
+	_attempt.turns = state.turns
+	return Attempt.summary(_progress.results, level_index, _attempt)
+
+
+## Na telefonie otwiera systemowe udostępnianie, a gdy go nie ma, okienko z tekstem do skopiowania.
+func _share_results() -> void:
+	var text := _results_text()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("""(() => {
+			const text = %s;
+			const show = () => window.prompt("Skopiuj wyniki:", text);
+			if (!navigator.share) return show();
+			navigator.share({ text }).catch(error => { if (error.name !== "AbortError") show(); });
+		})()""" % JSON.stringify(text), true)
+	else:
+		DisplayServer.clipboard_set(text)
+		_results_button.text = "Skopiowano"
 
 
 ## Przejście do sąsiedniego poziomu, o ile jest odblokowany.
@@ -230,6 +261,8 @@ func _spring_back(blocked: bool) -> void:
 
 ## Kulka podskakuje, a klocki znikają falą, kończąc na celu. Potem wchodzi następny poziom.
 func _celebrate() -> void:
+	_attempt.turns = state.turns
+	_progress.record(level_index, "%s: %s" % [_attempt.level_name, _attempt.describe()])
 	_progress.complete(level_index)
 	_update_hud()
 	var ball := _ball_scale()
@@ -264,11 +297,13 @@ func _load_level(index: int, animated := false) -> void:
 	var level := LevelLoader.load_file("res://levels/%02d.txt" % (index + 1))
 	if level.error != "":
 		state = null
+		_attempt = null
 		_message.text = "Błąd poziomu %d: %s" % [index + 1, level.error]
 		push_error(_message.text)
 		return
 	state = GameState.new(level)
 	_min_turns = Solver.min_turns(level)
+	_attempt = Attempt.new(level.name, _min_turns)
 	_progress.enter(index)
 	_build_blocks(level)
 	_fit_camera()
@@ -461,6 +496,9 @@ func _build_hud() -> void:
 	for label: Label in [_status, _message]:
 		box.add_child(label)
 
+	_setup_button(layer, _results_button, "Wyniki", _share_results, Vector2(130, 64))
+	_results_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+
 	var help := Label.new()
 	help.text = "Ruch: dotknij sąsiedniego pola\nObrót: przeciągnij kostkę\nPodgląd: przeciągnij trochę i puść"
 	help.modulate = Color(1, 1, 1, 0.6)
@@ -477,7 +515,7 @@ func _build_hud() -> void:
 	buttons.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
 
 
-func _setup_button(parent: Control, button: Button, text: String, action: Callable, min_size := Vector2(130, 76)) -> void:
+func _setup_button(parent: Node, button: Button, text: String, action: Callable, min_size := Vector2(130, 76)) -> void:
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = min_size
@@ -499,6 +537,7 @@ func _add_blocked_edge(side: Vector2i) -> void:
 func _update_hud() -> void:
 	for side: Vector2i in _blocked_edges:
 		_blocked_edges[side].visible = not state.is_won() and not state.can_turn(side)
+	_results_button.text = "Wyniki"
 	_title.text = "%d/%d  %s" % [level_index + 1, LEVEL_COUNT, state.level.name]
 	_status.text = "Obroty: %d (minimum %d)   Kroki: %d" % [state.turns, _min_turns, state.steps]
 	var last := level_index + 1 == LEVEL_COUNT

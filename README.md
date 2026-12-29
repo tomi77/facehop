@@ -29,6 +29,9 @@ Uruchomienie: `godot --path .`
 Po dojściu do celu następny poziom wczytuje się sam. Gra pamięta postęp, a strzałki `<` `>`
 przy nazwie poziomu przenoszą między odblokowanymi poziomami.
 
+Przycisk „Wyniki” udostępnia podsumowanie dla testerów: obroty, podglądy, cofnięcia, restarty
+i czas pierwszej wygranej na każdym poziomie. Gra sama niczego nie wysyła.
+
 ## Poziomy
 
 Pliki `levels/NN.txt`: nagłówek `name` i `size`, potem `size` warstw poprzedzonych `---`,
